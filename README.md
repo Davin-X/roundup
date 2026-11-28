@@ -7,7 +7,13 @@ Documents…), and Roundup moves or copies them into one folder, or one folder
 per kind. You see every file before anything happens, nothing is overwritten,
 and Undo puts it all back.
 
-Status: design proposal. Nothing is built yet.
+Status: in development. The planning core (`RoundupCore`) is built and
+tested; the run, undo, the `roundup` command and the app are not yet.
+
+```sh
+swift build
+swift test
+```
 
 - [design/roundup.md](design/roundup.md): the spec
 - [design/build-plan.md](design/build-plan.md): how it will be built
