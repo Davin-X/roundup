@@ -35,8 +35,9 @@ them, one click away.
 - **One folder, or a folder per kind.** By default every file goes to one
   destination. **Sort by kind** sends each group to its own folder instead:
   Photos to `~/Pictures`, Videos to `~/Movies`, Documents to `~/Documents`,
-  Audio to `~/Music`. Each can be changed. Other has no natural home, so it
-  defaults to "Leave where they are" until a folder is chosen.
+  Audio to `~/Music`. Each can be changed. Archives & installers and Other
+  have no natural home, so they default to "Leave where they are" until a
+  folder is chosen.
 - Flatten: files land directly in their destination and source subfolders are
   not recreated.
 - **Move** is the default, with **Copy** beside it. Copy never changes the
@@ -45,7 +46,7 @@ them, one click away.
   only, or up to 1, 2 or 3 levels of subfolders.
 - **File types** come from what is actually in the selection at the chosen
   depth, so nobody has to remember or type extensions. They are grouped into
-  Photos, Videos, Documents, Audio and Other (the list is under CLI). All
+  Photos, Videos, Documents, Audio, Archives & installers and Other (the list is under CLI). All
   types start ticked.
 - **Rename** takes a plain name: `Trip to Goa` gives `Trip to Goa-001.jpg`,
   `Trip to Goa-002.heic`, and so on. Text with `{` in it is read as a template
@@ -296,10 +297,16 @@ in none of them shows under Other:
 
 | Group | Extensions |
 | --- | --- |
-| Photos | jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 |
+| Photos | jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 svg |
 | Videos | mov mp4 m4v avi mkv mts |
 | Documents | pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv |
 | Audio | mp3 m4a wav aiff aif flac |
+| Archives & installers | zip rar 7z tar gz tgz dmg pkg exe msi apk |
+
+Web and developer files (html, css, js, json, xml and the like) stay in Other
+on purpose: they only work next to each other, and Other starts as "Leave
+where they are". A `.tar.gz` shows as `gz`, because only the last extension
+counts.
 
 The CLI has no groups. The window expands them into `--ext`.
 
@@ -435,3 +442,5 @@ Before release, check by hand in Finder:
 - Free-space estimates before a copy, onboarding, and completion notifications
   beyond `--notify`.
 - Recreating source folder structure.
+- Warning when a selected folder looks like a project (`.git`,
+  `package.json`), since pulling its files out breaks it.

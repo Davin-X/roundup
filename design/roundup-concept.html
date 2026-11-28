@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Roundup — Sort files from many folders</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -6,7 +7,7 @@
   --paper:#f5f5f7; --ink:#1d1d1f; --muted:#6e6e73; --line:#d9d9de; --accent:#0a66d8;
   --mark:#dbe9fd; --surface:#ffffff; --chrome:#f0f0f3; --shadow:rgba(0,0,0,.08);
   --code-bg:#1d1d1f; --code-fg:#f5f5f7; --danger:#c4261d; --focus:#0a66d8;
-  --k-photos:#2f8a57; --k-videos:#2c6db3; --k-documents:#b26b12; --k-audio:#8848b0; --k-other:#6f7f77;
+  --k-photos:#2f8a57; --k-videos:#2c6db3; --k-documents:#b26b12; --k-audio:#8848b0; --k-archives:#a8445f; --k-other:#6f7f77;
   --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
   --body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,monospace;
@@ -14,11 +15,11 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
   --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
-  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-other:#93a59b; color-scheme:dark } }
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; color-scheme:dark } }
 :root[data-theme="dark"] {
   --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
   --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
-  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-other:#93a59b; color-scheme:dark }
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; color-scheme:dark }
 
 * { box-sizing:border-box }
 [hidden] { display:none !important }
@@ -624,14 +625,15 @@ function plan(fs, roots, dest, { types, depth, op, tpl }) {
 
 // The window's groups; any other type, and "no extension", is Other. Mirrors the table in roundup.md.
 const KINDS = [
-  ['Photos', 'jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2'],
+  ['Photos', 'jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 svg'],
   ['Videos', 'mov mp4 m4v avi mkv mts'],
   ['Documents', 'pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv'],
-  ['Audio', 'mp3 m4a wav aiff aif flac']
+  ['Audio', 'mp3 m4a wav aiff aif flac'],
+  ['Archives & installers', 'zip rar 7z tar gz tgz dmg pkg exe msi apk']
 ].map(([k, l]) => [k, l.split(' ')]);
 const kindOf = t => (KINDS.find(([, l]) => l.includes(t)) || ['Other'])[0];
 const KIND_ORDER = [...KINDS.map(([k]) => k), 'Other'];
-const KIND_HOME = { Photos: '/Pictures', Videos: '/Movies', Documents: '/Documents', Audio: '/Music', Other: null };
+const KIND_HOME = { Photos: '/Pictures', Videos: '/Movies', Documents: '/Documents', Audio: '/Music', 'Archives & installers': null, Other: null };
 const SCEN = {
   photo: {
     roots: ['/DCIM/100APPLE', '/DCIM/101APPLE', '/Downloads/Shared Album', '/Desktop/Camera Card'],
@@ -829,7 +831,7 @@ function renderFlow() {
   }
   // Spread each node's line ends evenly down its edge, in the order of the nodes they connect to.
   for (const col of nodes) for (const nd of col) { nd.out.forEach((l, j) => { l.y1 = nd.y + (j + 1) * NH / (nd.out.length + 1); }); nd.in.forEach((l, j) => { l.y2 = nd.y + (j + 1) * NH / (nd.in.length + 1); }); }
-  const KC = k => `var(--k-${k.toLowerCase()})`;
+  const KC = k => `var(--k-${k.split(' ')[0].toLowerCase()})`;
   const defs = '<defs>' + KIND_ORDER.map(k => `<marker id="ah-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:${KC(k)}"></path></marker>`).join('')
     + '<marker id="ah-off" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"></path></marker></defs>';
   const running = !!hotKey;
@@ -995,7 +997,7 @@ document.querySelectorAll('input[name="op"]').forEach(r => r.addEventListener('c
 $('choose').addEventListener('click', () => { S.dest = DESTS[(DESTS.indexOf(S.dest) + 1) % DESTS.length]; S.arrived.clear(); invalidate(); });
 $('tpl').addEventListener('input', invalidate);
 document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', () => { S.mode = r.value; S.arrived.clear(); invalidate(); }));
-// Demo "Choose…": cycles the kind's home folder, a ~/Sorted folder, and (Other only) leaving files in place.
+// Demo "Choose…": cycles the kind's home folder, a ~/Sorted folder, and (kinds with no home folder) leaving files in place.
 $('kindDests').addEventListener('click', e => {
   const k = e.target.dataset && e.target.dataset.kd; if (!k) return;
   const cycle = [KIND_HOME[k] ? HOME + KIND_HOME[k] : null, HOME + '/Sorted/' + k];
