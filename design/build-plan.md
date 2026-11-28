@@ -16,7 +16,6 @@ an app moving people's files cannot accept:
 | File names with newlines, quotes or leading dashes need care everywhere | Paths are `URL`s, never parsed as text |
 | A `mkdir` lock stays behind after a crash | `flock` on a lock file is released by the system when the process dies |
 | Trash via `mv` into `~/.Trash` has no "Put Back" | `FileManager.trashItem` gives Finder's Put Back |
-| The Mac App Store does not let an app run a bundled shell tool on user folders | The app calls the same code directly, so the App Store stays possible |
 
 **Decision: one Swift package, `RoundupCore`, does all the work. The `roundup`
 command and the app are two thin front ends on it.** The spec's behaviour (plan,
@@ -37,7 +36,7 @@ roundup/
 │   │   ├── Run.swift            move/copy with RENAME_EXCL, clone, temp files, cancel
 │   │   ├── Journal.swift        write-ahead undo record, fsync per entry
 │   │   ├── Undo.swift           move back, or copies to Trash
-│   │   └── Lock.swift           flock per destination, sorted order
+│   │   └── Lock.swift           flock per destination folder identity, sorted order
 │   └── roundup/               the command (swift-argument-parser)
 ├── Tests/RoundupCoreTests/    the spec's 15 test cases, on temp folders
 ├── App/                       Xcode project: Roundup.app (SwiftUI)
@@ -67,8 +66,10 @@ Each milestone ends with something that runs and is tested.
 
 1. **Setup.** `Package.swift`, CI on GitHub Actions (macOS runner: build, test),
    SwiftFormat, a licence. Half a day.
-2. **Core and the `roundup` command.** Scan, plan, rename, run, journal, undo,
-   lock, with the 15 spec tests plus: a 10,000-file timing test, names with
+2. **Core and the `roundup` command.** First the `Plan` model and its tests:
+   collected sources with their identity, resolved destinations, collision
+   names and the fingerprint. The command and, later, the window both consume
+   that model. Then run, journal, undo and lock, with the spec's tests plus: a 10,000-file timing test, names with
    newlines and emoji, a second process racing for the same name, and a crash
    mid-run (kill the process, then undo). The bulk of the work; it is all
    testable without a window.
@@ -121,7 +122,10 @@ as SVG layers for Icon Composer.
    updated to match.
 2. **Where to sell it first.** Recommended: direct download plus Homebrew. It
    needs an Apple Developer account ($99 a year) for signing and notarization.
-   The Mac App Store can follow later, because the core runs inside the app.
+   **The Mac App Store is out of scope for version 1.** A sandboxed app needs
+   its own design for file access (security-scoped bookmarks for every folder
+   the user picks, and for files handed over by Finder), and that has to be
+   built and tested before it can be promised.
 3. **Open source or closed?** Changes the licence and whether the GitHub repo
    is public. No effect on the code.
 4. **Lowest macOS version.** Recommended: 14 Sonoma.

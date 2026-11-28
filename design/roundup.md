@@ -94,19 +94,22 @@ The Roundup window reads top to bottom as from → what → to:
      group removes its row.
    - The preview pane lists the files under one heading per destination, and
      the status reads "412 to Pictures, 22 to Movies, 3 to Documents".
-7. The preview pane: the planner's dry-run output, one file per line.
+7. The preview pane: every planned file, one per row, from the core's `Plan`.
+   The list draws only the rows on screen, so 10,000 rows scroll smoothly.
 8. **Move Files** or **Copy Files**, Cancel while running, then Open Folder,
    Done and **Undo** afterwards. There is no Preview button: the preview is
    always live.
 
-The type list is built by `roundup --types`. The window calls it
-when it opens and again whenever the depth changes. "Scanning…" shows while it
+The app calls `RoundupCore` directly and works on its typed results (`Scan`,
+`Plan`); it never runs the `roundup` command or reads its text. The command's
+output is for people only. The type list comes from a scan, made when the
+window opens and again whenever the depth changes. "Scanning…" shows while it
 runs, and the call is cancelled if the window closes. Types keep their ticks
 across depth changes, and a type that appears for the first time starts ticked.
 
 **Live preview.** Any change to the action, depth, types, name or destination
-runs the dry run again, 300 ms after the last change, and cancels a dry run
-still in progress. While it runs, the old list dims and the run button is
+plans again, 300 ms after the last change, and cancels a plan still in
+progress. While it runs, the old list dims and the run button is
 disabled, so the button always acts on the list on screen. With no type
 ticked, the status reads "Tick at least one kind of file." Label every
 control for VoiceOver, keep the standard key-view order, and use semantic
@@ -142,18 +145,24 @@ plan: 3f9a1c0e7b2d4a65
 ```
 
 The value is the first 16 hex characters of a SHA-256 over the operation (`M`
-or `C`), every destination (sorted), and every `source\0target\0` pair, in plan order. The
-app keeps the value from the dry run on screen and passes it to the real run as
-`--plan 3f9a…`. Under the destination lock, the real run plans again, hashes,
+or `C`), every destination (sorted), and, in plan order, every source path,
+the source's **identity** (device, file number, size, modification time, from
+`lstat`) and its target path. Including identity means a file replaced by a
+different file at the same path changes the fingerprint. The app keeps the
+`Plan` it shows and passes its fingerprint to the run; on the command line the
+dry run prints it and the real run takes it as `--plan 3f9a…`. Under the destination lock, the real run plans again, hashes,
 and refuses with `plan changed` (exit 1, nothing touched) if the values
 differ. The window then shows the new plan with "Your files changed since this
-plan", and the user runs again after a look. That covers a file that was added, removed or renamed, and a
-destination name that became occupied. On the CLI, `--plan` is optional.
+plan", and the user runs again after a look. That covers a file that was
+added, removed, renamed or replaced, and a destination name that became
+occupied. On the CLI, `--plan` is optional.
 
 Every write is an exclusive rename (`renamex_np` with `RENAME_EXCL`): it
 fails, in one step, if the target name exists, so not even another app can be
-overwritten. The lock keeps other Roundup runs out. If a write is refused
-because its target has appeared, the run **stops** as stale. Completed work stays in the journal and
+overwritten. The lock keeps other Roundup runs out. Just before each write,
+the source's identity is read again; if it no longer matches the plan (the file
+was swapped after the final check), or the write is refused because its target
+has appeared, the run **stops** as stale. Completed work stays in the journal and
 can be undone, and the exit status is 1. Other per-file errors, such as a
 permission problem, are reported and the run continues.
 
@@ -171,10 +180,14 @@ permission problem, are reported and the run continues.
 - Symlinks are items, named by the link itself and never followed. This
   includes links to folders and broken links.
 - Folders are never items.
-- Resolve every root's symlinks first, then sort all items from all roots by
-  their path's UTF-8 bytes and drop duplicates. That single step sets the
-  numbering order and removes a file selected both directly and through its
-  folder.
+- Resolve symlinks in each selected item's **parent** folder, never in the
+  item itself: a selected symlink stays one item, even if it points to a
+  folder, and is never scanned through.
+- Sort all items from all roots by their path's UTF-8 bytes and drop duplicate
+  paths. That single step sets the numbering order and removes a file selected
+  both directly and through its folder. Duplicates are found by path, not by
+  file identity: two hard links to one file are two names, and both are
+  moved.
 - Take the file list once, before any change.
 
 **Type of a file**: its final extension, lowercased: the text after the last
@@ -267,8 +280,8 @@ on file sizes:
 - **One scan feeds everything.** Opening the window, or changing Look in, runs a
   single scan. Ticking types, changing the name or switching
   Move and Copy only re-plans from that scan; it does not walk the disk again.
-- **The preview pane shows the first 500 rows**, then "…and 9,500 more". The
-  plan check still covers every row.
+- **The preview pane lists every row.** It draws only the rows on screen, so
+  a 10,000-row plan costs no more to show than a 20-row one.
 - All work happens in one process: no program is started per file.
   A test times 10,000 small files and fails if scanning, planning or moving
   gets slow. Put the numbers in the release notes.
@@ -344,9 +357,12 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 
 ## Locking, cancel and cleanup
 
-- Lock every destination with `flock` on a lock file in Application Support
-  (one per destination, named by a hash of its path), in sorted order so two
-  runs cannot deadlock. The system releases a lock when its process dies, so a
+- Create any missing destination folder first, then lock each destination
+  with `flock` on a lock file in Application Support, named by the folder's
+  **identity** (device and file number), not its path. A symlink, `..` or a
+  different letter case in the path all reach the same lock. Take the locks in
+  sorted order so two runs cannot deadlock. A run that stops before moving
+  anything removes the folders it created if they are still empty. The system releases a lock when its process dies, so a
   crash never leaves a folder locked. `--undo` locks the folders of the journal's
   targets the same way.
 - Create the undo journal **before** the first change. If it can't be created
@@ -387,7 +403,9 @@ The command's flags get a few end-to-end tests of their own.
    refused.
 3. `--ext`: `jpg, *.PNG`, a lone `.`, `*.` refused.
 4. Collection: four roots flatten into one folder; a file selected twice is
-   handled once; dotfiles included; symlinks handled as links.
+   handled once; dotfiles included; symlinks handled as links; a **selected**
+   symlink to a folder is one item and its folder is not scanned; two hard
+   links to one file are both taken.
 5. Ordering: numbering follows the C sort of full paths across roots, including
    the `a/` vs `a-b/` case.
 6. Template: `{name}`, `{ext}`, `{n}` padding at 9 and 128 files, extension
@@ -397,8 +415,10 @@ The command's flags get a few end-to-end tests of their own.
    the destination.
 8. `--dry-run` changes nothing and prints a `plan:` line that is the same on
    two runs.
-9. `--plan`: the matching hash runs; a hash taken before adding a source file
-   or occupying a target refuses and changes nothing.
+9. `--plan`: the matching hash runs; a hash taken before adding a source file,
+   occupying a target, or **replacing a source with a different file at the
+   same path** refuses and changes nothing. A source swapped during the run
+   (between the check and its own write) stops the run as stale.
 10. Copy: the sources are unchanged, the copies keep their mtime, and no
     `.roundup-*` file is left after a success, a failure or a cancel.
 11. Undo: a move journal restores files, including into pruned folders; a copy
@@ -412,6 +432,10 @@ The command's flags get a few end-to-end tests of their own.
     in two routes, `--route` with `--ext`, and a route inside a source are
     refused; unrouted types go to `--to` or are left alone; one `--undo`
     reverses both folders.
+16. Locks: a second run reaching the same destination through a symlink, a
+    `..` path or a different letter case waits for the first; a refused run
+    leaves no empty destination folder behind.
+17. Preview: a 10,000-file plan lists every row.
 
 Before release, check by hand in Finder:
 
