@@ -10,5 +10,6 @@ and Undo puts it all back.
 Status: design proposal. Nothing is built yet.
 
 - [design/roundup.md](design/roundup.md): the spec
+- [design/build-plan.md](design/build-plan.md): how it will be built
 - [design/roundup-concept.html](design/roundup-concept.html): an interactive
   concept page; open it in a browser
