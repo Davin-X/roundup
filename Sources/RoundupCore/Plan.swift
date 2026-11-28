@@ -10,6 +10,8 @@ public enum RoundupError: Error, Equatable, Sendable {
     case destinationInsideSource(String)
     case notAFolder(String)
     case notFound(String)
+    case planChanged
+    case lockTimeout
 }
 
 public enum Operation: String, Sendable {

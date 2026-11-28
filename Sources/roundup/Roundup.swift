@@ -88,5 +88,7 @@ func describe(_ error: RoundupError) -> String {
     case .destinationInsideSource(let path): "the destination is inside a selected folder: \(path)"
     case .notAFolder(let path): "not a folder: \(path)"
     case .notFound(let path): "can't read \(path)"
+    case .planChanged: "plan changed"
+    case .lockTimeout: "another Roundup run is using a destination folder; try again when it ends"
     }
 }
