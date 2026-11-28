@@ -20,9 +20,15 @@ public struct Scan: Sendable {
     public let unreadable: [String]
 
     /// One entry per type, by count (largest first) then by name, as `--types` prints them.
-    public var types: [(type: String, count: Int)] {
-        Dictionary(grouping: items, by: \.type)
-            .map { (type: $0.key, count: $0.value.count) }
+    /// Counted once here: the app reads it on every redraw.
+    public let types: [(type: String, count: Int)]
+
+    init(roots: [String], items: [Item], unreadable: [String]) {
+        self.roots = roots
+        self.items = items
+        self.unreadable = unreadable
+        types = Dictionary(items.map { ($0.type, 1) }, uniquingKeysWith: +)
+            .map { (type: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.type.utf8.lexicographicallyPrecedes($1.type.utf8) }
     }
 }
