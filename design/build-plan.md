@@ -21,8 +21,7 @@ an app moving people's files cannot accept:
 **Decision: one Swift package, `RoundupCore`, does all the work. The `roundup`
 command and the app are two thin front ends on it.** The spec's behaviour (plan,
 fingerprint, journal, undo, cleanup, exit codes) stays the same. Its "Move and
-Copy", "Locking" and "Speed" sections get rewritten in these terms once this
-plan is agreed.
+Copy", "Locking" and "Speed" sections are written in these terms.
 
 ## What goes where
 
@@ -118,8 +117,8 @@ as SVG layers for Icon Composer.
 
 ## Decisions for you
 
-1. **Swift core instead of the shell tool.** Recommended; the rest of this plan
-   assumes it.
+1. **Swift core instead of the shell tool.** Decided: Swift. The spec is
+   updated to match.
 2. **Where to sell it first.** Recommended: direct download plus Homebrew. It
    needs an Apple Developer account ($99 a year) for signing and notarization.
    The Mac App Store can follow later, because the core runs inside the app.

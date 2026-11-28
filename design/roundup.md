@@ -52,7 +52,7 @@ them, one click away.
   `Trip to Goa-002.heic`, and so on. Text with `{` in it is read as a template
   instead (see Rename).
 - Number files in the order of their full source paths, sorted bytewise
-  (`LC_ALL=C`) across all selected items combined. Finder selection order
+  (by UTF-8 bytes, like `LC_ALL=C`) across all selected items combined. Finder selection order
   doesn't matter, so the same selection always numbers the same way.
   With Sort by kind, files are grouped by destination first, then in that
   order.
@@ -63,10 +63,11 @@ them, one click away.
 
 ## Finder flow
 
-A Finder Sync extension adds **Roundup…** to the context menu for selected
-items. It opens the app with `roundup://open?path=…`, one `path` per item.
-The app accepts only absolute paths that exist and are readable, and ignores
-the rest; a URL with no valid path opens nothing.
+A Services item adds **Roundup…** to the context menu for selected items
+(under Quick Actions), and passes them to the app as file URLs. The app accepts
+only absolute paths that exist and are readable, and ignores the rest; a
+request with no valid path opens nothing. A Finder Sync extension, which can
+put the item at the top of the menu, comes later only if testers can't find it.
 
 The Roundup window reads top to bottom as from → what → to:
 
@@ -149,19 +150,19 @@ differ. The window then shows the new plan with "Your files changed since this
 plan", and the user runs again after a look. That covers a file that was added, removed or renamed, and a
 destination name that became occupied. On the CLI, `--plan` is optional.
 
-Writes use `mv -n` and then check the result. The lock keeps other Roundup
-runs out. `mv -n` cannot fully stop another app from
-creating the same name in the instant between the check and the write: macOS
-`mv` checks and then renames. If a write is refused because its target has
-appeared, the run **stops** as stale. Completed work stays in the journal and
+Every write is an exclusive rename (`renamex_np` with `RENAME_EXCL`): it
+fails, in one step, if the target name exists, so not even another app can be
+overwritten. The lock keeps other Roundup runs out. If a write is refused
+because its target has appeared, the run **stops** as stale. Completed work stays in the journal and
 can be undone, and the exit status is 1. Other per-file errors, such as a
 permission problem, are reported and the run continues.
 
 ## File collection, depth and types
 
-- Walk each selected folder with
-  `find ROOT [-maxdepth N] -name .DS_Store -prune -o \( -type f -o -type l \) -print0`.
-- `--depth N` maps directly onto `find -maxdepth N`:
+- Walk each selected folder with `FileManager`'s directory enumerator,
+  without following symlinks, skipping `.DS_Store`. Files and symlinks are
+  items.
+- `--depth N` limits how deep the walk goes:
   - `1` means only files directly inside the selected folder.
   - `2` adds one level of subfolders, and so on.
   - Leaving it out means all levels.
@@ -170,9 +171,10 @@ permission problem, are reported and the run continues.
 - Symlinks are items, named by the link itself and never followed. This
   includes links to folders and broken links.
 - Folders are never items.
-- Canonicalize every root with `cd -P`, then put all items from all roots
-  through one `LC_ALL=C sort -z -u`. That single step sets the numbering order
-  and removes a file selected both directly and through its folder.
+- Resolve every root's symlinks first, then sort all items from all roots by
+  their path's UTF-8 bytes and drop duplicates. That single step sets the
+  numbering order and removes a file selected both directly and through its
+  folder.
 - Take the file list once, before any change.
 
 **Type of a file**: its final extension, lowercased: the text after the last
@@ -240,11 +242,13 @@ safe, and it shows up in the preview.
 
 ## Move and Copy
 
-- **Move**: `mv -n`, then check that the source is gone.
-- **Copy**: `cp -c -pP` to a temporary `.roundup-XXXXXX` file inside the
-  destination, then `mv -n` it to its planned name. If `cp -c` fails, the
-  temporary file is removed and the copy is retried once with plain `cp -pP`.
-  - `-p` keeps dates, permissions and extended attributes. `-P` copies a
+- **Move**: an exclusive rename to the planned name.
+  - Across volumes a rename is impossible, so the move is a copy (below)
+    followed by removing the source, only after the copy is in place.
+- **Copy**: `copyfile` with `COPYFILE_CLONE` to a temporary `.roundup-XXXXXX`
+  file inside the destination, then an exclusive rename to its planned name.
+  On APFS this is a clone; elsewhere `copyfile` makes a full copy.
+  - The copy keeps dates, permissions and extended attributes, and copies a
     symlink as a link.
   - If the copy fails, or the run is cancelled, the temporary file is removed.
     A temporary file is never journaled.
@@ -257,18 +261,17 @@ on file sizes:
 
 - **A move within one volume is a rename.** Cost does not depend on file size,
   so 40 GB of RAW files move as fast as 40 KB of notes.
-- **A copy within one APFS volume is a clone.** `cp -c` finishes at once and
+- **A copy within one APFS volume is a clone.** It finishes at once and
   uses no extra disk space until either copy is edited. Copying to an external
   drive is a real copy, and the window shows its progress per file.
 - **One scan feeds everything.** Opening the window, or changing Look in, runs a
-  single `find` for `--types`. Ticking types, changing the name or switching
+  single scan. Ticking types, changing the name or switching
   Move and Copy only re-plans from that scan; it does not walk the disk again.
 - **The preview pane shows the first 500 rows**, then "…and 9,500 more". The
   plan check still covers every row.
-- The per-file cost is one `mv` or `cp` process.
-  Before release, time 10,000 small files on the test machine and put the
-  numbers in the release notes. If scanning and previewing take more than a few
-  seconds, batch the work with `xargs` before adding anything else.
+- All work happens in one process: no program is started per file.
+  A test times 10,000 small files and fails if scanning, planning or moving
+  gets slow. Put the numbers in the release notes.
 
 ## CLI
 
@@ -330,20 +333,21 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 - A journal starts with one record, `move` or `copy`, then source/target
   pairs. A run can have several destinations, so none is stored. Each
   target's folder is its destination.
-- `--undo` on a move journal moves each file back with `mv -n`. If the original
-  path is taken, that item fails and stays in the journal.
+- `--undo` on a move journal moves each file back with an exclusive rename. If
+  the original path is taken, that item fails and stays in the journal.
 - `--undo` on a copy journal moves each copy that is still there **to the
   Trash**, never deletes it. Even if someone edited a copy after the run,
   nothing is lost. A copy that is already gone is reported and dropped from the
   journal.
-- Using the Trash in `~/.Trash` with a unique name keeps this to a `mv -n`,
-  with no Finder scripting prompt.
-  `shortcut: no Finder "Put Back" for these items; switch to Finder's delete if users ask.`
+- `FileManager.trashItem` does the move, so Finder's Put Back works and no
+  scripting prompt appears.
 
 ## Locking, cancel and cleanup
 
-- Lock every destination with a `mkdir` lock directory, in sorted order so two runs cannot deadlock, and
-  release them all on exit. `--undo` locks the folders of the journal's
+- Lock every destination with `flock` on a lock file in Application Support
+  (one per destination, named by a hash of its path), in sorted order so two
+  runs cannot deadlock. The system releases a lock when its process dies, so a
+  crash never leaves a folder locked. `--undo` locks the folders of the journal's
   targets the same way.
 - Create the undo journal **before** the first change. If it can't be created
   or written, stop before changing anything (or right after the last journaled
@@ -354,8 +358,8 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 - After a successful **move** run, and unless `--keep` is given, remove only the
   folders that **this run emptied**. For each folder a file was moved out of,
   walking up to its selected root: if only a `.DS_Store` is left, delete that
-  file, then `rmdir`. Folders that were already empty are left alone. Undo
-  recreates missing parent folders with `mkdir -p`.
+  file, then remove the folder. Folders that were already empty are left
+  alone. Undo recreates missing parent folders.
 
 ## Errors and exit status
 
@@ -373,7 +377,8 @@ window shows as is. Each failure line names the source file.
 
 ## Tests
 
-`tests/test_roundup.sh`, run against temporary folders:
+`Tests/RoundupCoreTests` (Swift Testing), run against temporary folders.
+The command's flags get a few end-to-end tests of their own.
 
 1. `--types`: counts per type, mixed case merged (`JPG` + `jpg`), `.` for
    `README` and `.env`, `.DS_Store` absent, order by count.

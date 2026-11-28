@@ -392,11 +392,12 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
           <div class="menu" role="presentation">
             <div class="muted">Open</div><div class="muted">Get Info</div><div class="muted">Rename…</div><hr>
             <div class="muted">Compress 4 Items</div><div class="muted">Duplicate</div><hr>
-            <div class="on">Roundup… <small>4 items</small></div><hr>
-            <div class="muted">Tags…</div>
+            <div class="muted">Tags…</div><hr>
+            <div class="muted">Quick Actions ›</div>
+            <div class="on" style="margin-left:14px">Roundup…</div>
           </div>
         </div>
-        <figcaption><strong>Where it starts.</strong> Right-click any mix of folders and files in Finder. The item says how many it will open with.</figcaption>
+        <figcaption><strong>Where it starts.</strong> Right-click any mix of folders and files in Finder, then Quick Actions › Roundup…</figcaption>
       </figure>
 
       <figure class="dlg">
@@ -495,7 +496,7 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
   <section aria-labelledby="use-h">
     <h2 id="use-h">Five steps, no manual</h2>
     <ol class="steps">
-      <li><h3>Right-click, Roundup…</h3><p>Select any mix of folders and files in Finder. One menu item opens the window.</p></li>
+      <li><h3>Right-click, Roundup…</h3><p>Select any mix of folders and files in Finder. Quick Actions › Roundup… opens the window.</p></li>
       <li><h3>Choose where to look</h3><p>Just these folders, or every folder inside them. The counts update straight away.</p></li>
       <li><h3>Tick what to take</h3><p>Photos, Videos, Documents. Only what's really there is listed, with counts. Exact types are one click away if you want them.</p></li>
       <li><h3>Name it, watch the plan</h3><p>Type a name or leave it empty. The plan updates as you go: every file is listed with its final name, and clashes already show their <code>(2)</code>.</p></li>
@@ -507,7 +508,7 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
     <h2 id="safe-h">How it stays safe</h2>
     <div class="safe">
       <div><h3>The plan you saw is the plan that runs</h3><p>Every plan ends with a short fingerprint. The run sends it back, and the tool plans again under its lock. If anything differs, such as a new photo or a name now taken, it refuses before touching a file. Try the camera-import button, then run.</p></div>
-      <div><h3>Nothing gets overwritten</h3><p>Names are reserved across the whole plan, so two <code>IMG_0001.JPG</code> files become <code>IMG_0001.JPG</code> and <code>IMG_0001 (2).JPG</code>. Each write uses <code>mv -n</code>. A copy goes to a temporary name first, so a half-written file never shows up.</p></div>
+      <div><h3>Nothing gets overwritten</h3><p>Names are reserved across the whole plan, so two <code>IMG_0001.JPG</code> files become <code>IMG_0001.JPG</code> and <code>IMG_0001 (2).JPG</code>. Each write fails rather than replace a file, even one another app creates at that very moment. A copy goes to a temporary name first, so a half-written file never shows up.</p></div>
       <div><h3>Undo is recorded before anything changes</h3><p>The undo log exists before the first file is touched. Undoing a move puts files back. Undoing a copy sends the copies to the Trash, never deletes them. Cancel finishes the current file, so all completed work can be undone.</p></div>
       <div><h3>Only tidies what it emptied</h3><p>After a full move, folders this batch emptied are removed. In the demo, <code>edits/</code> goes but <code>Exports/</code>, already empty, stays. Copy never removes anything.</p></div>
     </div>
