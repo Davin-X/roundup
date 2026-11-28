@@ -1,0 +1,1008 @@
+<title>Roundup — Sort files from many folders</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one reading column on a neutral macOS palette; the live window (from → what → to) sits beside its file trees (sources above, destination below), the state map spans below. */
+:root {
+  --paper:#f5f5f7; --ink:#1d1d1f; --muted:#6e6e73; --line:#d9d9de; --accent:#0a66d8;
+  --mark:#dbe9fd; --surface:#ffffff; --chrome:#f0f0f3; --shadow:rgba(0,0,0,.08);
+  --code-bg:#1d1d1f; --code-fg:#f5f5f7; --danger:#c4261d; --focus:#0a66d8;
+  --k-photos:#2f8a57; --k-videos:#2c6db3; --k-documents:#b26b12; --k-audio:#8848b0; --k-other:#6f7f77;
+  --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
+  --body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
+  --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-other:#93a59b; color-scheme:dark } }
+:root[data-theme="dark"] {
+  --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
+  --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-other:#93a59b; color-scheme:dark }
+
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { background:var(--paper); color:var(--ink); font:16px/1.6 var(--body);
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:0 3rem }
+main { max-width:1120px; margin:auto }
+section { border-top:1px solid var(--line); padding-block:2.6rem }
+h1, h2 { font-family:var(--display); font-weight:700; letter-spacing:-.03em; line-height:1.05; text-wrap:balance; margin:0 }
+h1 { font-size:clamp(2.8rem, 8vw, 5.4rem) }
+h1 em { color:var(--accent); font-style:normal }
+h2 { font-size:clamp(1.9rem, 4vw, 2.9rem); margin-bottom:.8rem }
+h3 { font-size:1.02rem; margin:0 0 .3rem }
+p { margin:0; max-width:65ch }
+.kicker, .label { font:600 .7rem/1.5 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+.hero { padding-block:3rem 2.4rem; display:grid; gap:1rem }
+.lead { font-size:1.15rem; max-width:54ch }
+.promises { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.4rem }
+.promises span { font:.82rem var(--mono); border:1px solid var(--line); border-radius:99px; padding:.2rem .75rem }
+code, pre { font-family:var(--mono) }
+p code, li code, td code, .hint code { font-size:.9em; background:var(--chrome); padding:.05em .3em; border-radius:3px; overflow-wrap:anywhere }
+mark { background:var(--mark); color:inherit; border-radius:2px; padding:0 .15em }
+:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
+
+/* Prototype */
+.try { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:1.6rem; align-items:start; margin-top:1.2rem }
+.win { border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 1px 2px var(--shadow),0 18px 40px -18px rgba(0,0,0,.25); min-width:0 }
+.titlebar { display:flex; align-items:center; gap:.8rem; padding:.55rem .9rem; background:var(--chrome); border-bottom:1px solid var(--line); border-radius:12px 12px 0 0; font-size:.84rem; font-weight:600 }
+.dots { display:flex; gap:6px } .dots i { width:11px; height:11px; border-radius:50%; background:var(--line) }
+.titlebar span { flex:1; text-align:center; margin-right:42px }
+.wb { padding:1rem 1.1rem 1.1rem; display:grid; gap:.85rem }
+.grp { display:grid; gap:.4rem }
+.grp + .grp { border-top:1px solid var(--line); padding-top:.85rem }
+.gh { display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; flex-wrap:wrap }
+.gh .label { color:var(--ink); font-weight:500 }
+.from { list-style:none; margin:0; padding:0; font:.8rem/1.7 var(--mono) }
+.from li { display:flex; justify-content:space-between; gap:.8rem }
+.from li span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.from li span:last-child { color:var(--muted); white-space:nowrap }
+.row2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.85rem }
+select, .f input { font:.86rem var(--mono); padding:.36rem .55rem; border:1px solid var(--line); border-radius:5px; background:var(--paper); color:var(--ink); width:100%; min-width:0 }
+select:disabled, .f input:disabled, .types input:disabled + span { opacity:.55 }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; width:100% }
+.seg label { flex:1; white-space:nowrap; text-align:center; font-size:.86rem; font-weight:600; padding:.34rem .6rem; cursor:pointer; position:relative }
+.seg label + label { border-left:1px solid var(--line) }
+.seg input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer }
+.seg label:has(input:checked) { background:var(--ink); color:var(--paper) }
+.seg label:has(input:focus-visible) { outline:3px solid var(--focus); outline-offset:-3px }
+.seg label:has(input:disabled) { opacity:.55; cursor:not-allowed }
+.types { display:flex; flex-wrap:wrap; gap:.4rem }
+.types label { display:inline-flex; align-items:center; gap:.4rem; border:1px solid var(--line); border-radius:6px; padding:.22rem .6rem .22rem .45rem; font:.8rem var(--mono); cursor:pointer; background:var(--paper) }
+.types label:has(input:checked) { border-color:var(--accent); background:var(--mark) }
+.types label b { font-weight:500 }
+.types label small { color:var(--muted); font-size:.74rem }
+.types input { accent-color:var(--accent); margin:0 }
+.kinds label { font:600 .86rem var(--body); padding:.38rem .75rem .38rem .55rem }
+.kinds label small { font:.78rem var(--mono) }
+.exact summary { cursor:pointer; font-size:.8rem; color:var(--accent); width:max-content }
+.hint.warn { color:var(--focus) }
+.scen { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; margin-top:1rem; font-size:.88rem }
+.scen .seg { width:auto }
+.who { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:1.6rem 2.4rem; margin-top:1.2rem }
+.who > div { border-left:2px solid var(--accent); padding-left:1rem; display:grid; gap:.4rem }
+.who p { font-size:.95rem }
+.who .after { color:var(--muted); font-size:.88rem }
+.kd { display:grid; gap:.35rem }
+.kd .f { grid-template-columns:5.5rem minmax(0,1fr) auto }
+.kd .f > span { font-size:.84rem; font-weight:600 }
+.pane .dh { margin-top:.35rem; font-weight:500 } .pane .dh:first-child { margin-top:0 }
+.dlgs { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:1.5rem 1.3rem; margin-top:1.4rem }
+.dlg { margin:0; display:grid; gap:.55rem; align-content:start }
+.dlg figcaption { font-size:.82rem; color:var(--muted); line-height:1.45 }
+.dlg figcaption strong { color:var(--ink); font-weight:600 }
+.scene { position:relative; border:1px solid var(--line); border-radius:12px; min-height:262px; overflow:hidden; display:grid; justify-items:center; align-content:start; padding:0 1rem 1.3rem;
+  background:var(--paper) radial-gradient(color-mix(in srgb,var(--line) 70%,transparent) .7px,transparent .8px) 0 0/14px 14px }
+.scene .tb { justify-self:stretch; margin:0 -1rem; height:28px; display:flex; align-items:center; gap:6px; padding:0 .75rem; background:var(--chrome); border-bottom:1px solid var(--line); font-size:.72rem; font-weight:600 }
+.scene .tb i { width:9px; height:9px; border-radius:50%; background:var(--line) }
+.scene .tb span { flex:1; text-align:center; margin-right:33px }
+.sheet { width:min(100%,262px); background:var(--surface); border:1px solid var(--line); border-top:0; border-radius:0 0 12px 12px; padding:1.05rem 1rem 1rem; display:grid; gap:.5rem; justify-items:center; text-align:center;
+  box-shadow:0 16px 30px -14px color-mix(in srgb,var(--ink) 45%,transparent) }
+.sheet h4 { margin:0; font:600 .93rem/1.3 var(--body) }
+.sheet p { margin:0; font-size:.77rem; line-height:1.45; color:var(--muted) }
+.sheet .bt { display:grid; gap:.35rem; width:100%; margin-top:.35rem }
+.sheet .bt .btn, .chooser .btn { min-width:0; font-size:.79rem; padding:.34rem .6rem; cursor:default }
+.ai { position:relative; width:44px; height:44px } .ai svg { width:100%; height:100% }
+.ai b { position:absolute; right:-5px; bottom:-5px; width:19px; height:19px; border-radius:50%; display:grid; place-items:center; font:700 11px/1 var(--body); color:#fff; border:2px solid var(--surface) }
+.ai b.ok { background:var(--k-photos) } .ai b.warn { background:var(--k-documents) } .ai b.no { background:var(--danger) }
+.pbar { display:flex; width:100%; height:7px; border-radius:4px; overflow:hidden; background:color-mix(in srgb,var(--line) 60%,transparent) }
+.pbar span { height:100% } .pbar span + span { margin-left:1px }
+.now { font:.72rem var(--mono); color:var(--muted); width:100%; display:flex; justify-content:space-between; gap:.5rem }
+.now em { font-style:normal; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.fails { width:100%; text-align:left; font:.72rem/1.5 var(--mono); border:1px solid var(--line); border-radius:6px; padding:.35rem .5rem; background:var(--paper) }
+.fails span { color:var(--muted) }
+.menu { margin-top:1.3rem; width:214px; background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:.3rem; font-size:.8rem; box-shadow:0 16px 30px -14px color-mix(in srgb,var(--ink) 45%,transparent) }
+.menu div { padding:.18rem .6rem; border-radius:5px; display:flex; justify-content:space-between }
+.menu div.on { background:var(--accent); color:var(--paper) } .menu div small { opacity:.7 }
+.menu hr { border:0; border-top:1px solid var(--line); margin:.28rem .4rem }
+.menu .muted { color:var(--muted) }
+.chooser { width:min(100%,262px); background:var(--surface); border:1px solid var(--line); border-top:0; border-radius:0 0 12px 12px; font-size:.78rem; display:grid; grid-template-columns:76px 1fr; overflow:hidden;
+  box-shadow:0 16px 30px -14px color-mix(in srgb,var(--ink) 45%,transparent) }
+.chooser aside { background:var(--chrome); padding:.5rem .45rem; display:grid; gap:.1rem; align-content:start; font-size:.72rem; color:var(--muted) }
+.chooser aside b { font:600 .6rem var(--mono); letter-spacing:.05em; margin-bottom:.15rem } .chooser aside .on { color:var(--ink); font-weight:600 }
+.chooser ul { list-style:none; margin:0; padding:.45rem; display:grid; gap:.1rem; align-content:start }
+.chooser li { padding:.16rem .45rem; border-radius:5px; display:flex; gap:.4rem; align-items:center }
+.chooser li.on { background:color-mix(in srgb,var(--k-photos) 18%,var(--surface)); font-weight:600 }
+.chooser li svg { width:13px; height:11px; flex:none }
+.chooser footer { grid-column:1/-1; display:flex; justify-content:space-between; gap:.4rem; padding:.5rem; border-top:1px solid var(--line) }
+.notif { margin-top:1.3rem; width:100%; display:grid; grid-template-columns:auto 1fr; gap:.15rem .65rem; align-items:center; border:1px solid var(--line); border-radius:15px; padding:.65rem .8rem; font-size:.77rem; line-height:1.4;
+  background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(10px); box-shadow:0 16px 30px -14px color-mix(in srgb,var(--ink) 45%,transparent) }
+.notif .ai { width:34px; height:34px; grid-row:span 2 } .notif strong { font-size:.8rem } .notif small { color:var(--muted) }
+.notif .act { grid-column:1/-1; display:flex; gap:.4rem; margin-top:.4rem } .notif .act .btn { flex:1; min-width:0; font-size:.75rem; padding:.28rem; cursor:default }
+.flow { margin:0; border:1px solid var(--line); border-radius:8px; padding:.7rem .85rem .6rem; background:var(--surface) }
+.flow svg { display:block; width:100%; height:auto; margin-top:.35rem; color:var(--ink) }
+.flow figcaption { font-size:.78rem; color:var(--muted); margin-top:.3rem }
+.flow { background-image:radial-gradient(color-mix(in srgb,var(--line) 70%,transparent) .7px,transparent .8px); background-size:14px 14px }
+.flow .nd rect.bx { fill:var(--paper); stroke:var(--line); stroke-width:1.2 }
+.flow .nd.k rect.bx { fill:color-mix(in srgb,var(--kc) 11%,var(--paper)); stroke:color-mix(in srgb,var(--kc) 40%,var(--line)) }
+.flow .nd .bar { fill:var(--kc,var(--muted)) }
+.flow .nd .sh { fill:var(--kc,var(--muted)); opacity:.55 }
+.flow .nd .ic { fill:none; stroke:var(--kc,var(--muted)); stroke-width:1.3; stroke-linejoin:round }
+.flow .nd.k text.c { fill:var(--kc); font-weight:600 }
+.flow .nd.stay rect.bx { stroke-dasharray:4 3; fill:transparent }
+.flow .fl { fill:none; stroke-linecap:round; stroke-dasharray:.1 11; animation:fl 1.1s linear infinite }
+.flow .fl.hot { animation-duration:.45s }
+@keyframes fl { from { stroke-dashoffset:11.1 } to { stroke-dashoffset:0 } }
+.flow .live { display:inline-flex; align-items:center; gap:.35rem }
+.flow .live i { width:6px; height:6px; border-radius:50%; background:var(--k-photos); animation:pulse 1.6s ease-in-out infinite }
+@keyframes pulse { 50% { opacity:.25 } }
+@media (prefers-reduced-motion:reduce) { .flow .fl, .flow .live i { animation:none } .flow .fl { display:none } }
+.flow .nd.stay text, .flow .nd.off text { fill:var(--muted) }
+.flow .nd text { fill:currentColor; font:600 12px var(--body) }
+.flow .nd text.c { font:11px var(--mono); fill:var(--muted) }
+.flow .hd { fill:var(--muted); font:10.5px var(--mono); letter-spacing:.05em }
+.kdot { width:9px; height:9px; border-radius:50%; display:inline-block }
+.flow .bd { fill:var(--accent); opacity:.32; transition:opacity .25s }
+.flow .bd.off { fill:var(--muted); opacity:.16 }
+.flow .bd.hot { opacity:.85 }
+.mini { display:flex; gap:.3rem }
+.mini button { font:.76rem var(--body); border:1px solid var(--line); background:var(--surface); color:var(--ink); border-radius:4px; padding:.1rem .55rem; cursor:pointer }
+.mini button:disabled { opacity:.45; cursor:not-allowed }
+.count { font-size:.78rem; color:var(--muted) }
+.f { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.6rem; align-items:center }
+.hint { font-size:.76rem; color:var(--muted) }
+.dest { font:.86rem var(--mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:.36rem .55rem; border:1px dashed var(--line); border-radius:5px }
+.pane { height:12.5rem; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--paper); font:.74rem/1.65 var(--mono); padding:.6rem .75rem }
+.pane .r { display:flex; flex-wrap:wrap; gap:0 .55rem; transition:opacity .25s, color .25s }
+.pane .r .to { color:var(--muted) }
+.pane .r.done { color:var(--accent) } .pane .r.done .src::before { content:"✓ " }
+.pane .r.now { background:var(--mark) }
+.pane .sum { margin-top:.45rem; color:var(--muted) }
+.pane .err { color:var(--danger) }
+.status { min-height:2.8em; font-size:.86rem; color:var(--muted) }
+.status.err { color:var(--danger) } .status.ok { color:var(--ink) }
+.actions { display:flex; justify-content:flex-end; align-items:center; gap:.5rem; flex-wrap:wrap }
+.spin { width:16px; height:16px; border:2px solid var(--line); border-top-color:var(--ink); border-radius:50%; margin-right:auto; animation:rot .8s linear infinite }
+@keyframes rot { to { transform:rotate(1turn) } }
+.btn { font:600 .86rem var(--body); padding:.42rem 1rem; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer; min-width:6.5rem }
+.btn.default { background:var(--accent); color:#fff; border-color:var(--accent) }
+.btn:disabled { opacity:.4; cursor:not-allowed }
+.btn:not(:disabled):hover { border-color:var(--accent) }
+.sim { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-top:1.1rem; font-size:.84rem; color:var(--muted) }
+.sim .btn { min-width:0; font-weight:500 }
+
+.trees { display:grid; gap:1rem; min-width:0 }
+.tree { border:1px solid var(--line); border-radius:8px; padding:.7rem .85rem; font:.76rem/1.72 var(--mono); overflow-x:auto; transition:box-shadow .3s }
+.tree.flash { box-shadow:0 0 0 3px var(--accent) }
+.tree > .label { display:flex; justify-content:space-between; margin-bottom:.25rem }
+.arrow { text-align:center; font:.78rem var(--mono); color:var(--muted); margin:-.4rem 0 }
+.t { padding-left:calc(var(--d) * 1.1rem); white-space:nowrap }
+.t.dir { font-weight:500 }
+.t.root { margin-top:.35rem } .t.root:first-of-type { margin-top:0 }
+.t.ghost { opacity:.5; text-decoration:line-through }
+.t.out { color:var(--muted); opacity:.7 }
+.t.skip { color:var(--muted) }
+.t.in { color:var(--ink) }
+.t.new { background:var(--mark); border-radius:2px }
+.t em { font-style:normal; color:var(--muted); display:inline-block; margin-left:.5rem }
+
+/* State map */
+.map { overflow-x:auto; margin-top:1.4rem; border:1px solid var(--line); border-radius:8px; background:var(--surface); padding:.6rem }
+.map svg { display:block; min-width:760px; width:100% }
+.map .node rect { fill:var(--paper); stroke:var(--line); stroke-width:1.5; transition:fill .25s }
+.map .node text { fill:var(--ink); font-family:var(--body) }
+.map .node .sub { fill:var(--muted); font-size:11px }
+.map .node.on rect { fill:var(--ink); stroke:var(--ink) }
+.map .node.on text { fill:var(--paper) }
+.map .edge { fill:none; stroke:var(--muted); stroke-width:1.4 }
+.map .back { stroke-dasharray:4 4 }
+.map .el { fill:var(--muted); font:11px var(--mono) }
+
+/* Explainers */
+.steps { list-style:none; padding:0; margin:1.2rem 0 0; display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:1.2rem; counter-reset:s }
+.steps li { counter-increment:s; display:grid; gap:.35rem; align-content:start }
+.steps li::before { content:counter(s); font:1.6rem/1 var(--display); color:var(--accent) }
+.steps p, .safe p { font-size:.92rem; color:var(--muted) }
+.safe { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:1.6rem 2.4rem; margin-top:1.2rem }
+.safe > div { border-left:2px solid var(--line); padding-left:1rem; display:grid; gap:.3rem }
+.tablewrap { overflow-x:auto; margin-top:1rem }
+table { border-collapse:collapse; font-size:.92rem; min-width:480px }
+th, td { text-align:left; padding:.5rem .9rem .5rem 0; border-bottom:1px solid var(--line); vertical-align:top }
+th { font:.74rem var(--mono); text-transform:uppercase; letter-spacing:.04em; color:var(--muted) }
+pre { background:var(--code-bg); color:var(--code-fg); padding:1rem 1.15rem; border-radius:6px; font-size:.8rem; line-height:1.55; overflow-x:auto; margin:1rem 0 0 }
+.two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:2.4rem }
+.two > div { min-width:0 }
+ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:.92rem } ul.later li { margin-bottom:.35rem }
+.foot { font:.78rem var(--mono); color:var(--muted); padding-top:1.4rem; border-top:1px solid var(--line) }
+
+@media (max-width: 900px) {
+  .try, .two { grid-template-columns:minmax(0,1fr) }
+  .steps { grid-template-columns:repeat(2, minmax(0,1fr)) }
+  .safe, .who { grid-template-columns:1fr }
+}
+@media (max-width: 480px) {
+  .steps, .row2 { grid-template-columns:1fr }
+  .titlebar span { margin-right:0 }
+}
+@media (prefers-reduced-motion: reduce) { * { transition:none !important; animation-duration:.01s !important } }
+</style>
+
+<main>
+  <header class="hero">
+    <p class="kicker">New tool · proposal</p>
+    <h1>Round<em>up</em></h1>
+    <p class="lead">Files pile up across Downloads, the Desktop, camera imports and project folders. Select those folders, tick what you want (Photos, Videos, Documents), and it all lands in one tidy folder. You see every file first, nothing is ever overwritten, and Undo puts it all back.</p>
+    <div class="promises"><span>No settings to learn</span><span>See it before it happens</span><span>Never overwrites</span><span>One-click undo</span></div>
+  </header>
+
+  <section aria-labelledby="who-h">
+    <h2 id="who-h">For anyone who just wants it tidy</h2>
+    <div class="who">
+      <div><h3>Speaks plain Mac</h3><p>Photos, Videos, Documents, not file extensions. “Every folder inside”, not depth. Type a name and files are numbered. The exact types and rename tokens are one click away for those who want them.</p></div>
+      <div><h3>Nothing to lose</h3><p>Every file is shown before anything happens. Two files with the same name are both kept. Folders are only tidied if this run emptied them, and one click undoes it all.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="try-h">
+    <h2 id="try-h">Try the window</h2>
+    <p>A working model of the proposed window. It reads top to bottom: where the files come from, what to take, where it goes. Change anything and watch the files on the right.</p>
+    <div class="scen"><span id="scen-l">Example:</span>
+      <div class="seg" role="radiogroup" aria-labelledby="scen-l">
+        <label><input type="radio" name="scen" value="photo" checked>Photos</label>
+        <label><input type="radio" name="scen" value="student">Documents</label>
+      </div>
+    </div>
+
+    <div class="try">
+      <div>
+        <div class="win" role="region" aria-label="Roundup window prototype">
+          <div class="titlebar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span>Roundup — 4 selected</span></div>
+          <div class="wb">
+            <div class="grp">
+              <div class="gh"><span class="label">From</span><span class="count" id="fromTotal"></span></div>
+              <ul class="from" id="from"></ul>
+            </div>
+
+            <div class="grp">
+              <div class="row2">
+                <div class="grp" style="gap:.3rem">
+                  <label class="label" for="depth" style="color:var(--ink)">Look in</label>
+                  <select id="depth">
+                    <option value="1">Just these folders</option>
+                    <option value="2">+ 1 folder down</option>
+                    <option value="3">+ 2 folders down</option>
+                    <option value="all" selected>Every folder inside</option>
+                  </select>
+                </div>
+                <div class="grp" style="gap:.3rem">
+                  <span class="label" id="op-l" style="color:var(--ink)">Action</span>
+                  <div class="seg" role="radiogroup" aria-labelledby="op-l">
+                    <label><input type="radio" name="op" id="op-move" value="move" checked>Move</label>
+                    <label><input type="radio" name="op" id="op-copy" value="copy">Copy</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="label" id="kinds-l" style="color:var(--ink)">What to take</span>
+              <div class="types kinds" id="kinds" role="group" aria-labelledby="kinds-l"></div>
+              <details class="exact">
+                <summary>Choose exact file types</summary>
+                <div class="gh" style="margin:.45rem 0 .35rem"><span class="hint">Every type found, largest first.</span>
+                  <div class="mini"><button type="button" id="allT">All</button><button type="button" id="noneT">None</button></div></div>
+                <div class="types" id="types" role="group" aria-label="Exact file types"></div>
+              </details>
+              <div class="count" id="typesTotal"></div>
+              <div class="hint warn" id="xmpHint" hidden>Tick Other too to keep the .xmp edit files with their photos.</div>
+            </div>
+
+            <div class="grp">
+              <label class="label" for="tpl" style="color:var(--ink)">New name <span style="text-transform:none;letter-spacing:0;color:var(--muted)">(optional)</span></label>
+              <div class="f" style="grid-template-columns:1fr"><input id="tpl" value="" placeholder="Keep the original names" autocomplete="off" spellcheck="false" aria-describedby="tplHint"></div>
+              <span class="hint" id="tplHint"></span>
+            </div>
+
+            <div class="grp">
+              <div class="gh"><span class="label" id="to-l">To</span>
+                <div class="seg" role="radiogroup" aria-labelledby="to-l" style="width:auto">
+                  <label><input type="radio" name="mode" value="one" checked>One folder</label>
+                  <label><input type="radio" name="mode" value="kind">Sort by kind</label>
+                </div></div>
+              <div class="f" id="oneDest"><div class="dest" id="dest"></div><button class="btn" id="choose" type="button">Choose…</button></div>
+              <div class="kd" id="kindDests" hidden></div>
+            </div>
+
+            <div class="pane" id="pane" aria-live="polite"></div>
+            <div class="status" id="status" aria-live="polite"></div>
+            <div class="actions" id="actions"></div>
+          </div>
+        </div>
+        <div class="sim">
+          <span>Simulate:</span>
+          <button class="btn" id="extra" type="button">Camera import adds IMG_0005.JPG</button>
+          <button class="btn" id="reset" type="button">Reset demo</button>
+        </div>
+      </div>
+
+      <div class="trees">
+        <figure class="flow">
+          <div class="label" style="display:flex;justify-content:space-between"><span>Where everything goes</span><span class="live"><i></i>live</span></div>
+          <svg id="flowSvg" role="img" aria-label=""></svg>
+          <figcaption id="flowCap"></figcaption>
+        </figure>
+        <div class="tree" id="srcTree"></div>
+        <div class="arrow" id="flow" aria-hidden="true">↓ move</div>
+        <div class="tree" id="dstTree"></div>
+      </div>
+    </div>
+
+    <div class="map" aria-label="Window states">
+      <svg viewBox="0 0 880 225" role="img" aria-labelledby="map-t">
+        <title id="map-t">States of the Roundup window: Ready, Live plan, Plan check, Running, Done, Undone</title>
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"></path></marker></defs>
+        <g id="nodes"></g>
+        <path class="edge" d="M114 103H156" marker-end="url(#ah)"></path>
+        <path class="edge" d="M264 103H306" marker-end="url(#ah)"></path>
+        <path class="edge" d="M414 103H456" marker-end="url(#ah)"></path>
+        <path class="edge" d="M564 103H606" marker-end="url(#ah)"></path>
+        <path class="edge" d="M714 103H756" marker-end="url(#ah)"></path>
+        <text class="el" x="135" y="72" text-anchor="middle">any change</text>
+        <text class="el" x="285" y="72" text-anchor="middle">Move/Copy</text>
+        <text class="el" x="435" y="72" text-anchor="middle">same plan</text>
+        <text class="el" x="585" y="72" text-anchor="middle">done · Cancel</text>
+        <text class="el" x="735" y="72" text-anchor="middle">Undo</text>
+        <path class="edge back" d="M212 80Q137 18 62 80" marker-end="url(#ah)"></path>
+        <text class="el" x="137" y="38" text-anchor="middle">you change anything</text>
+        <path class="edge back" d="M362 126Q212 214 62 126" marker-end="url(#ah)"></path>
+        <text class="el" x="212" y="186" text-anchor="middle">files changed: nothing touched</text>
+      </svg>
+    </div>
+  </section>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="appi" viewBox="0 0 44 44">
+      <rect width="44" height="44" rx="10" fill="#1d1d1f"/>
+      <path d="M11 13C18 13 18 22 24 22" fill="none" stroke-width="2" stroke-linecap="round" style="stroke:#6fcf8f"/>
+      <path d="M11 22H24" stroke-width="2" stroke-linecap="round" style="stroke:#74abef"/>
+      <path d="M11 31C18 31 18 22 24 22" fill="none" stroke-width="2" stroke-linecap="round" style="stroke:#e6a64a"/>
+      <circle cx="10" cy="13" r="3" fill="#6fcf8f"/><circle cx="10" cy="22" r="3" fill="#74abef"/><circle cx="10" cy="31" r="3" fill="#e6a64a"/>
+      <path d="M24 15h6l2 2.2h5V30H24z" fill="#8ec5ff"/>
+    </symbol>
+  </svg>
+
+  <section aria-labelledby="dlg-h">
+    <h2 id="dlg-h">Every dialog it shows</h2>
+    <p class="lead">Nine moments, each in plain words. Sheets drop from the window's title bar, so it is always clear which window they belong to. Every one says what happened to the files and what the buttons will do.</p>
+    <div class="dlgs">
+
+      <figure class="dlg">
+        <div class="scene" style="align-content:start">
+          <div class="menu" role="presentation">
+            <div class="muted">Open</div><div class="muted">Get Info</div><div class="muted">Rename…</div><hr>
+            <div class="muted">Compress 4 Items</div><div class="muted">Duplicate</div><hr>
+            <div class="on">Roundup… <small>4 items</small></div><hr>
+            <div class="muted">Tags…</div>
+          </div>
+        </div>
+        <figcaption><strong>Where it starts.</strong> Right-click any mix of folders and files in Finder. The item says how many it will open with.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="chooser" role="presentation">
+            <aside><b>FAVOURITES</b><span>Desktop</span><span>Documents</span><span>Downloads</span><span class="on">Pictures</span><span>Movies</span><span>Music</span></aside>
+            <ul><li><svg viewBox="0 0 13 11" aria-hidden="true"><path d="M.6 1.2h4l1.4 1.4h6.4v7.8H.6z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Archive</li><li class="on"><svg viewBox="0 0 13 11" aria-hidden="true"><path d="M.6 1.2h4l1.4 1.4h6.4v7.8H.6z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Goa 2026</li><li><svg viewBox="0 0 13 11" aria-hidden="true"><path d="M.6 1.2h4l1.4 1.4h6.4v7.8H.6z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Holidays</li><li><svg viewBox="0 0 13 11" aria-hidden="true"><path d="M.6 1.2h4l1.4 1.4h6.4v7.8H.6z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Wallpapers</li></ul>
+            <footer><span class="btn">New Folder</span><span style="display:flex;gap:.4rem"><span class="btn">Cancel</span><span class="btn default">Choose</span></span></footer>
+          </div>
+        </div>
+        <figcaption><strong>Choose… for Photos.</strong> The standard Mac folder picker, opened in the kind's usual home. Folders inside the ones being tidied are greyed out.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg></div>
+            <h4>Moving 15 files…</h4>
+            <div class="pbar" aria-label="6 of 15 done"><span style="flex:4;background:var(--k-photos)"></span><span style="flex:1;background:var(--k-videos)"></span><span style="flex:1;background:var(--k-documents)"></span><span style="flex:9;background:transparent"></span></div>
+            <div class="now"><em>IMG_0003.MOV → Movies</em><span>6 of 15</span></div>
+            <div class="bt"><span class="btn">Stop</span></div>
+          </div>
+        </div>
+        <figcaption><strong>While it runs.</strong> The bar fills in each kind's colour. Stop finishes the current file, so whatever is done can still be undone.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg><b class="ok">✓</b></div>
+            <h4>15 files moved</h4>
+            <p>10 to Pictures · 2 to Movies · 1 to Documents. 2 stayed where they were. 2 folders emptied by this run were tidied away.</p>
+            <div class="bt"><span class="btn default">Done</span><span class="btn">Show in Finder</span><span class="btn">Undo</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Done.</strong> One line per destination. Undo stays one click away until the window closes, and in the app menu after.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg><b class="warn">!</b></div>
+            <h4>Your files changed since this plan</h4>
+            <p>IMG_0005.JPG appeared in 100APPLE. Nothing was moved. The plan now includes it: check it, then run again.</p>
+            <div class="bt"><span class="btn default">Show New Plan</span><span class="btn">Cancel</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Files changed.</strong> The run checks the plan once more before touching anything. If it differs, nothing moves.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg><b class="warn">!</b></div>
+            <h4>13 moved, 2 couldn't be</h4>
+            <div class="fails">notes.txt <span>no permission</span><br>clip.mov <span>in use by another app</span></div>
+            <p>The 13 can be undone. The 2 are untouched, where they were.</p>
+            <div class="bt"><span class="btn default">Done</span><span class="btn">Show in Finder</span><span class="btn">Undo</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Some failed.</strong> Each file is named, with the reason in plain words. Nothing half-moved.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg><b class="no">×</b></div>
+            <h4>Choose a different folder</h4>
+            <p>Goa 2026 is inside Camera Card, which you're taking files from. Pick a folder outside the ones you're tidying.</p>
+            <div class="bt"><span class="btn default">Choose…</span><span class="btn">Cancel</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Wrong place.</strong> Caught the moment you pick the folder, before anything moves. The default button goes straight to the fix.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Roundup — 4 selected</span></div>
+          <div class="sheet"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg></div>
+            <h4>Remove the 15 copies?</h4>
+            <p>They go to the Trash, so you can still get them back. Your originals stay exactly where they are.</p>
+            <div class="bt"><span class="btn default">Move Copies to Trash</span><span class="btn">Cancel</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Undo a copy.</strong> The only undo that asks first, because it removes files. It never deletes, it uses the Trash.</figcaption>
+      </figure>
+
+      <figure class="dlg">
+        <div class="scene" style="align-content:start">
+          <div class="notif" role="presentation"><div class="ai"><svg aria-hidden="true"><use href="#appi"/></svg></div>
+            <strong>Roundup</strong>
+            <span>15 files moved to Pictures, Movies and Documents. <small>now</small></span>
+            <div class="act"><span class="btn">Show</span><span class="btn">Undo</span></div>
+          </div>
+        </div>
+        <figcaption><strong>Window closed early.</strong> A long run keeps going in the background and says when it is finished, with Undo right there.</figcaption>
+      </figure>
+
+    </div>
+  </section>
+
+  <section aria-labelledby="use-h">
+    <h2 id="use-h">Five steps, no manual</h2>
+    <ol class="steps">
+      <li><h3>Right-click, Roundup…</h3><p>Select any mix of folders and files in Finder. One menu item opens the window.</p></li>
+      <li><h3>Choose where to look</h3><p>Just these folders, or every folder inside them. The counts update straight away.</p></li>
+      <li><h3>Tick what to take</h3><p>Photos, Videos, Documents. Only what's really there is listed, with counts. Exact types are one click away if you want them.</p></li>
+      <li><h3>Name it, watch the plan</h3><p>Type a name or leave it empty. The plan updates as you go: every file is listed with its final name, and clashes already show their <code>(2)</code>.</p></li>
+      <li><h3>Run, and Undo if needed</h3><p>The plan is always current, so the run button does exactly what the list shows. Undo sits next to Done afterwards.</p></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="safe-h">
+    <h2 id="safe-h">How it stays safe</h2>
+    <div class="safe">
+      <div><h3>The plan you saw is the plan that runs</h3><p>Every plan ends with a short fingerprint. The run sends it back, and the tool plans again under its lock. If anything differs, such as a new photo or a name now taken, it refuses before touching a file. Try the camera-import button, then run.</p></div>
+      <div><h3>Nothing gets overwritten</h3><p>Names are reserved across the whole plan, so two <code>IMG_0001.JPG</code> files become <code>IMG_0001.JPG</code> and <code>IMG_0001 (2).JPG</code>. Each write uses <code>mv -n</code>. A copy goes to a temporary name first, so a half-written file never shows up.</p></div>
+      <div><h3>Undo is recorded before anything changes</h3><p>The undo log exists before the first file is touched. Undoing a move puts files back. Undoing a copy sends the copies to the Trash, never deletes them. Cancel finishes the current file, so all completed work can be undone.</p></div>
+      <div><h3>Only tidies what it emptied</h3><p>After a full move, folders this batch emptied are removed. In the demo, <code>edits/</code> goes but <code>Exports/</code>, already empty, stays. Copy never removes anything.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="name-h">
+    <div class="two">
+      <div>
+        <h2 id="name-h">Depth and renaming</h2>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Look in</th><th>Takes</th><th><code>--depth</code></th></tr></thead>
+          <tbody>
+            <tr><td>Just these folders</td><td>Files directly inside each selected folder</td><td><code>1</code></td></tr>
+            <tr><td>+ 1 folder down</td><td>Also files one folder down</td><td><code>2</code></td></tr>
+            <tr><td>+ 2 folders down</td><td>Also files two folders down</td><td><code>3</code></td></tr>
+            <tr><td>Every folder inside</td><td>Everything</td><td>omitted</td></tr>
+          </tbody>
+        </table></div>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Token</th><th>Becomes</th><th>For IMG_0001.JPG</th></tr></thead>
+          <tbody>
+            <tr><td><code>{name}</code></td><td>Name without extension</td><td><code>IMG_0001</code></td></tr>
+            <tr><td><code>{ext}</code></td><td>Extension with its dot</td><td><code>.JPG</code></td></tr>
+            <tr><td><code>{n}</code></td><td>Position, padded to the file count</td><td><code>001</code> of 128</td></tr>
+          </tbody>
+        </table></div>
+        <p style="margin-top:1rem;font-size:.92rem;color:var(--muted)">Most people just type a name: <code>Goa 2026</code> becomes <code>Goa 2026-{n}</code>, so files are <code>Goa 2026-001.JPG</code>, <code>-002</code>, and so on. Typing a <code>{</code> switches to the tokens above. Numbers follow the sorted source paths, so the same selection always numbers the same way.</p>
+      </div>
+      <div>
+        <h2>Same thing, in Terminal</h2>
+        <p>The window runs this script, so the command line gets identical plans.</p>
+<pre># Which types are in these folders, two levels deep?
+roundup --types --depth 2 \
+  ~/DCIM/100APPLE ~/DCIM/101APPLE \
+  ~/Downloads/Album ~/Desktop/Export
+
+# Copy just the photos into one folder
+roundup --copy --depth 2 \
+  --ext jpg,heic,png --to ~/Pictures/Trip \
+  ~/DCIM/100APPLE ~/DCIM/101APPLE \
+  ~/Downloads/Album ~/Desktop/Export
+
+roundup --undo</pre>
+        <h3 style="margin-top:1.6rem">Not in v1</h3>
+        <ul class="later">
+          <li>Sort into folders by date or kind (<code>2026/07</code>, <code>Photos/</code>).</li>
+          <li>Keep RAW <code>.xmp</code> sidecars with their photos automatically. For now the window warns.</li>
+          <li>Filter by size or date.</li>
+          <li>Regex, metadata names, presets, folder watching.</li>
+          <li>Reordering rows, live rename preview, drag-and-drop.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <p class="foot">Concept for design/roundup.md. The window above is a model; sample paths are made up.</p>
+</main>
+
+<script>
+// PLANNER START
+const HOME = '/Users/you';
+const tilde = p => p.startsWith(HOME) ? '~' + p.slice(HOME.length) : p;
+const base = p => p.slice(p.lastIndexOf('/') + 1);
+// Same split as unique_path: ".env" and "README" have no extension, ".config.json" has ".json".
+function splitName(n) { const i = n.lastIndexOf('.'); return i <= 0 ? [n, ''] : [n.slice(0, i), n.slice(i)]; }
+const typeOf = p => splitName(base(p))[1].slice(1).toLowerCase() || '.';
+// Files under the roots at the chosen depth (1 = directly inside), .DS_Store skipped, C-sorted.
+function collect(fs, roots, depth) {
+  return [...fs].filter(p => roots.some(r => {
+    if (!p.startsWith(r + '/')) return false;
+    return depth === 'all' || p.slice(r.length + 1).split('/').length <= depth;
+  }) && base(p) !== '.DS_Store').sort();
+}
+function scanTypes(fs, roots, depth) {
+  const m = new Map();
+  for (const p of collect(fs, roots, depth)) m.set(typeOf(p), (m.get(typeOf(p)) || 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
+function h32(s, h) { for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); }
+// dest: one folder, or a Map of type -> folder ("Sort by kind"); types with no folder are not taken.
+function plan(fs, roots, dest, { types, depth, op, tpl }) {
+  if (!types.length) throw new Error('Tick at least one kind of file.');
+  if (tpl && !/\{name\}|\{n\}/.test(tpl)) throw new Error('The rename template needs {name} or {n}, or every file would get the same name.');
+  const destOf = typeof dest === 'string' ? () => dest : t => dest.get(t);
+  const dests = [...new Set(types.map(destOf).filter(Boolean))].sort();
+  if (!dests.length) throw new Error('Choose a folder for at least one kind.');
+  for (const d of dests) { const r = roots.find(r => d.startsWith(r + '/')); if (r) throw new Error(`${tilde(d)} is inside ${tilde(r)}, which you're taking files from. Choose another folder.`); }
+  const dirOf = p => p.slice(0, p.lastIndexOf('/'));
+  // Skip files already sitting directly in their own destination.
+  const picked = collect(fs, roots, depth).filter(p => types.includes(typeOf(p)) && destOf(typeOf(p)) && dirOf(p) !== destOf(typeOf(p)))
+    .sort((a, b) => { const x = destOf(typeOf(a)), y = destOf(typeOf(b)); return x < y ? -1 : x > y ? 1 : 0; }); // stable: path order within each folder
+  const count = new Map(), seen = new Map();
+  for (const p of picked) count.set(destOf(typeOf(p)), (count.get(destOf(typeOf(p))) || 0) + 1);
+  // shortcut: lowercases to model the default case-insensitive Mac volume; the real tool asks the filesystem.
+  const taken = new Set([...fs].filter(p => dests.includes(dirOf(p))).map(p => p.toLowerCase()));
+  let renamed = 0;
+  const rows = picked.map(p => {
+    const d = destOf(typeOf(p)), i = seen.get(d) || 0; seen.set(d, i + 1);
+    const [b, e] = splitName(base(p));
+    let name = base(p);
+    if (tpl) name = tpl.replace(/\{name\}|\{ext\}|\{n\}/g, m => m === '{name}' ? b : m === '{ext}' ? e : String(i + 1).padStart(String(count.get(d)).length, '0')) + (tpl.includes('{ext}') ? '' : e);
+    if (!name || name === '.' || name === '..' || name.includes('/') || new TextEncoder().encode(name).length > 255)
+      throw new Error(`${tilde(p)} would be named “${name}”, which isn't a valid file name.`);
+    const [fb, fe] = splitName(name);
+    let final = name, n = 2;
+    while (taken.has((d + '/' + final).toLowerCase())) final = `${fb} (${n++})${fe}`;
+    taken.add((d + '/' + final).toLowerCase());
+    if (final !== name) renamed++;
+    return { src: p, target: d + '/' + final, final, dest: d };
+  });
+  const sig = (op === 'copy' ? 'C' : 'M') + '\0' + dests.join('\0') + '\0' + rows.map(r => r.src + '\0' + r.target + '\0').join('');
+  return { rows, renamed, dests, hash: h32(sig, 2166136261) + h32(sig, 0x5bd1e995) };
+}
+// PLANNER END
+
+// The window's groups; any other type, and "no extension", is Other. Mirrors the table in roundup.md.
+const KINDS = [
+  ['Photos', 'jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2'],
+  ['Videos', 'mov mp4 m4v avi mkv mts'],
+  ['Documents', 'pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv'],
+  ['Audio', 'mp3 m4a wav aiff aif flac']
+].map(([k, l]) => [k, l.split(' ')]);
+const kindOf = t => (KINDS.find(([, l]) => l.includes(t)) || ['Other'])[0];
+const KIND_ORDER = [...KINDS.map(([k]) => k), 'Other'];
+const KIND_HOME = { Photos: '/Pictures', Videos: '/Movies', Documents: '/Documents', Audio: '/Music', Other: null };
+const SCEN = {
+  photo: {
+    roots: ['/DCIM/100APPLE', '/DCIM/101APPLE', '/Downloads/Shared Album', '/Desktop/Camera Card'],
+    dests: ['/Pictures/Goa 2026', '/Pictures/Archive'],
+    files: [[0, '.DS_Store', 'IMG_0001.JPG', 'IMG_0002.HEIC', 'IMG_0003.MOV', 'edits/IMG_0002.JPG'], [1, 'IMG_0001.JPG', 'IMG_0004.heic'],
+      [2, 'beach.jpg', 'sunset.PNG', 'notes.txt'], [3, 'README', 'DSC_0420.NEF', 'DSC_0420.xmp', '2024/cover.png', '2024/July/IMG_0100.JPG', '2024/July/clip.mov'],
+      [4, 'IMG_0004.HEIC', 'cover.jpg']],
+    dirs: [[0, 'edits'], [1, 'Exports']],
+    extra: [1, 'IMG_0005.JPG'], extraLabel: 'Camera import adds IMG_0005.JPG', name: 'Goa 2026'
+  },
+  student: {
+    roots: ['/Downloads', '/Desktop', '/Documents/Classes', '/Documents/Group Project'],
+    dests: ['/Documents/Semester 2', '/Documents/Archive'],
+    files: [[0, 'Lecture 01.pdf', 'Lecture 02.pdf', 'syllabus.pdf', 'Zoom.pkg', 'IMG_2231.HEIC'],
+      [1, 'Screenshot 2026-11-02.png', 'Essay draft.docx', 'Essay final.docx'],
+      [2, 'reading list.md', 'Biology/Lab report.pages', 'Biology/Lecture 01.pdf', 'Maths/Problem set 3.pdf', 'Maths/Week 4/notes.txt'],
+      [3, 'slides.key', 'survey data.csv', 'interview.m4a'],
+      [4, 'syllabus.pdf']],
+    dirs: [[3, 'Old drafts']],
+    extra: [0, 'Lecture 03.pdf'], extraLabel: 'Browser finishes Lecture 03.pdf', name: 'Sem 2'
+  }
+};
+let SC = 'photo', ROOTS, DESTS, EXTRA;
+const LABEL = t => t === '.' ? 'No extension' : t.toUpperCase();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep = ms => new Promise(r => setTimeout(r, reduce ? Math.min(ms, 60) : ms));
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let S;
+function fresh() {
+  const c = SCEN[SC];
+  ROOTS = c.roots.map(r => HOME + r); DESTS = c.dests.map(r => HOME + r);
+  const at = i => i < 4 ? ROOTS[i] : DESTS[0];  // index 4 = what the destination already holds
+  EXTRA = at(c.extra[0]) + '/' + c.extra[1];
+  $('extra').textContent = c.extraLabel;
+  $('tpl').placeholder = `Keep the original names, or type e.g. ${c.name}`;
+  S = {
+    fs: new Set(c.files.flatMap(([i, ...n]) => n.map(f => at(i) + '/' + f))),
+    dirs: new Set([...c.dirs.map(([i, d]) => at(i) + '/' + d), ...DESTS, ...KIND_ORDER.flatMap(k => [KIND_HOME[k] && HOME + KIND_HOME[k], HOME + '/Sorted/' + k]).filter(Boolean)]),
+    mode: 'one', kindDest: Object.fromEntries(KIND_ORDER.map(k => [k, KIND_HOME[k] && HOME + KIND_HOME[k]])),
+    dest: DESTS[0], unticked: new Set(), phase: 'idle', plan: null, hash: null, op: 'move', error: '',
+    journal: [], step: -1, ghosts: new Set(), ghostDirs: new Set(), arrived: new Set(), trashed: new Set(),
+    cancel: false, check: false, extra: false
+  };
+  $('tpl').value = ''; $('depth').value = 'all'; $('op-move').checked = true; document.querySelector('input[name="mode"][value="one"]').checked = true;
+}
+const depth = () => $('depth').value === 'all' ? 'all' : +$('depth').value;
+const found = () => scanTypes(S.fs, ROOTS, depth());
+const ticked = () => found().map(([t]) => t).filter(t => !S.unticked.has(t));
+// A plain name means "name + number"; a "{" means the user wrote a template.
+const tplOf = v => !v.trim() ? '' : v.includes('{') ? v : v.trim() + '-{n}';
+// One folder, or type -> folder for Sort by kind (null = leave where they are).
+const destArg = () => S.mode === 'one' ? S.dest : new Map(ticked().map(t => [t, S.kindDest[kindOf(t)]]));
+const destRoots = () => S.mode === 'one' ? [S.dest] : S.plan && !['idle', 'error'].includes(S.phase) ? S.plan.dests : [...new Set(ticked().map(t => S.kindDest[kindOf(t)]).filter(Boolean))].sort();
+const where = () => S.journal.length ? [...new Set(S.journal.map(r => base(r.dest)))].join(', ') : base(S.dest);
+const opts = () => ({ types: ticked(), depth: depth(), op: S.op, tpl: tplOf($('tpl').value) });
+const verb = () => S.op === 'copy' ? 'Copy' : 'Move';
+
+const STATUS = {
+  idle: '', previewing: 'Planning…', previewed: '', error: '',
+  changed: 'Your files changed since this plan was made, so nothing was touched. This is the new plan: check it, then run.',
+  moving: '', done: '', cancelled: '', undoing: '', undone: 'Everything is back where it was.'
+};
+
+function render() {
+  const P = S.phase, editable = ['idle', 'error', 'previewed', 'changed'].includes(P);
+  const d = depth(), list = found(), tk = ticked();
+
+  // From
+  $('from').innerHTML = ROOTS.map(r => `<li><span>${esc(tilde(r))}</span><span>${collect(S.fs, [r], d).length} files</span></li>`).join('');
+  const total = collect(S.fs, ROOTS, d).length;
+  $('fromTotal').textContent = `${total} files at this depth`;
+
+  // Kinds, then exact types
+  const kinds = KIND_ORDER.map(k => [k, list.filter(([t]) => kindOf(t) === k)]).filter(([, ts]) => ts.length);
+  $('kinds').innerHTML = kinds.map(([k, ts]) => {
+    const on = ts.filter(([t]) => !S.unticked.has(t)).length;
+    return `<label><input type="checkbox" data-k="${k}" ${on === ts.length ? 'checked' : ''} data-mixed="${on > 0 && on < ts.length}" ${editable ? '' : 'disabled'}><i class="kdot" style="background:var(--k-${k.toLowerCase()})"></i>${k}<small>${ts.reduce((s, [, n]) => s + n, 0)}</small></label>`;
+  }).join('');
+  $('kinds').querySelectorAll('[data-mixed="true"]').forEach(i => { i.indeterminate = true; });
+  $('types').innerHTML = list.map(([t, n]) => `<label><input type="checkbox" data-t="${esc(t)}" ${S.unticked.has(t) ? '' : 'checked'} ${editable ? '' : 'disabled'}><b>${esc(LABEL(t))}</b><small>${n}</small></label>`).join('');
+  const sel = list.filter(([t]) => !S.unticked.has(t)).reduce((s, [, n]) => s + n, 0);
+  $('typesTotal').textContent = `${sel} of ${total} files selected`;
+  $('allT').disabled = $('noneT').disabled = !editable;
+  $('xmpHint').hidden = !(list.some(([t]) => t === 'xmp') && S.unticked.has('xmp') && list.some(([t]) => kindOf(t) === 'Photos' && !S.unticked.has(t)));
+  let ex = 'Leave empty to keep each name. Or type a name and files are numbered: Name-001, Name-002…';
+  if ($('tpl').value.trim() && tk.length) {
+    try { const r = plan(S.fs, ROOTS, destArg(), opts()).rows[0]; if (r) ex = `${base(r.src)} becomes ${r.final}, and so on.`; }
+    catch (e) { ex = e.message; }
+  }
+  $('tplHint').textContent = ex;
+
+  $('dest').textContent = tilde(S.dest);
+  $('oneDest').hidden = S.mode !== 'one'; $('kindDests').hidden = S.mode === 'one';
+  const kt = [...new Set(tk.map(kindOf))];
+  $('kindDests').innerHTML = KIND_ORDER.filter(k => kt.includes(k)).map(k => `<div class="f"><span>${k}</span><div class="dest">${S.kindDest[k] ? '→ ' + esc(tilde(S.kindDest[k])) : 'Leave where they are'}</div><button class="btn" type="button" data-kd="${k}" aria-label="Choose a folder for ${k}" ${editable ? '' : 'disabled'}>Choose…</button></div>`).join('');
+  document.querySelectorAll('input[name="mode"]').forEach(i => { i.disabled = !editable; });
+  $('tpl').disabled = $('choose').disabled = $('depth').disabled = !editable;
+  $('op-move').disabled = $('op-copy').disabled = !editable;
+  $('extra').disabled = S.extra || ['moving', 'undoing'].includes(P);
+  $('flow').textContent = S.op === 'copy' ? '↓ copy' : '↓ move';
+
+  // Preview pane
+  const pane = $('pane');
+  if (P === 'idle') {
+    pane.innerHTML = `<div class="sum" style="margin:0">Tick a kind of file to see every file and its final name. Nothing changes until you run it.</div>`;
+  } else if (P === 'error') {
+    pane.innerHTML = `<div class="err">${esc(S.error)}</div>`;
+  } else if (S.plan) {
+    const rows = S.plan.rows, v = S.op === 'copy' ? 'copied' : 'moved';
+    let last = null;
+    const lines = rows.map((r, i) => {
+      const head = r.dest !== last && S.plan.dests.length > 1 ? `<div class="dh">${esc(tilde(r.dest))}/</div>` : ''; last = r.dest;
+      const cls = i < S.step || (['done', 'cancelled', 'undone'].includes(P) && i < S.journal.length) ? 'done' : i === S.step ? 'now' : '';
+      const nm = r.final !== base(r.src) ? `<mark>${esc(r.final)}</mark>` : esc(r.final);
+      return head + `<div class="r ${cls}"><span class="src">${esc(tilde(r.src))}</span><span class="to">→ ${nm}</span></div>`;
+    }).join('');
+    const sum = rows.length === 0 ? 'nothing to ' + verb().toLowerCase()
+      : P === 'done' ? `${v} ${S.journal.length} · renamed ${S.plan.renamed} · skipped 0 · failed 0`
+      : P === 'cancelled' ? `${v} ${S.journal.length} of ${rows.length} · cancelled`
+      : P === 'undone' ? (S.op === 'copy' ? `${rows.length} copies moved to the Trash` : `restored ${rows.length} · failed 0`)
+      : `dry run: ${rows.length} would ${verb().toLowerCase()}, ${S.plan.renamed} would be renamed<br>plan: ${S.plan.hash}`;
+    const into = S.plan.dests.length > 1 ? `${S.plan.dests.length} folders, grouped below` : esc(tilde(S.plan.dests[0] || S.dest)) + '/';
+    pane.innerHTML = `<div class="sum" style="margin:0 0 .3rem">${verb().toLowerCase()} into ${into}</div>${lines}<div class="sum">${sum}</div>`;
+  }
+
+  // Status
+  let msg = STATUS[P], kind = '';
+  const n = S.plan ? S.plan.rows.length : 0, dn = where();
+  const split = S.plan && S.plan.dests.length > 1 ? ' (' + S.plan.dests.map(d => `${S.plan.rows.filter(r => r.dest === d).length} to ${base(d)}`).join(', ') + ')' : '';
+  if (P === 'idle') msg = 'Tick at least one kind of file.';
+  if (P === 'previewed') { kind = 'ok'; msg = n ? `${n} files will ${verb().toLowerCase()}${split}${S.plan.renamed ? `, ${S.plan.renamed} with a new name so nothing is overwritten` : ''}. Highlighted names are new.` : 'No files match. Nothing would change.'; }
+  if (P === 'error') { kind = 'err'; msg = 'Fix the setting above.'; }
+  if (P === 'changed') kind = 'err';
+  if (P === 'moving') msg = `${S.op === 'copy' ? 'Copying' : 'Moving'} files…`;
+  if (P === 'undoing') msg = S.op === 'copy' ? 'Moving the copies to the Trash…' : 'Putting files back…';
+  if (P === 'done') { kind = 'ok'; msg = `${S.op === 'copy' ? 'Copied' : 'Moved'} ${S.journal.length} files into ${dn}.${S.op === 'copy' ? ' The originals are untouched.' : ''}`; }
+  if (P === 'cancelled') msg = `Cancelled. ${S.journal.length} finished file${S.journal.length === 1 ? '' : 's'} stay in ${dn}. Undo reverses them.`;
+  if (P === 'undone') { kind = 'ok'; if (S.op === 'copy') msg = 'The copies are in the Trash. The originals never moved.'; }
+  $('status').className = 'status ' + kind;
+  $('status').textContent = msg;
+
+  // Buttons
+  const busy = ['moving', 'undoing'].includes(P);
+  let html = busy ? '<span class="spin" role="img" aria-label="Working"></span>' : '';
+  if (['done', 'cancelled'].includes(P) && S.journal.length) {
+    html += `<button class="btn" data-a="undo">Undo</button><button class="btn" data-a="open">Open Folder</button><button class="btn default" data-a="reset">Done</button>`;
+  } else if (['done', 'cancelled', 'undone'].includes(P)) {
+    html += `<button class="btn" data-a="open">Open Folder</button><button class="btn default" data-a="reset">Done</button>`;
+  } else {
+    const canRun = ['previewed', 'changed'].includes(P) && n > 0;
+    html += `<button class="btn" data-a="cancel" ${P === 'moving' ? '' : 'disabled'}>Cancel</button>`
+      + `<button class="btn ${canRun ? 'default' : ''}" data-a="run" ${canRun ? '' : 'disabled'}>${verb()} Files</button>`;
+  }
+  $('actions').innerHTML = html;
+
+  renderTree($('srcTree'), 'Sources · 4 selected', ROOTS, true);
+  renderTree($('dstTree'), destRoots().length > 1 ? 'Destinations' : 'Destination', destRoots(), false);
+  renderMap();
+  renderFlow();
+}
+
+// Sources -> kinds -> destinations; band width = file count. Uses the plan once there is one, so moved files keep their band.
+function renderFlow() {
+  const P = S.phase, usePlan = S.plan && ['previewed', 'moving', 'done', 'cancelled', 'undoing'].includes(P);
+  const tk = new Set(ticked()), inPlan = new Set(usePlan ? S.plan.rows.map(r => r.src) : []);
+  const destFor = t => S.mode === 'one' ? S.dest : S.kindDest[kindOf(t)];
+  const items = [];  // {src, kind, dest|null}
+  if (usePlan) for (const r of S.plan.rows) items.push({ src: r.src, kind: kindOf(typeOf(r.src)), dest: r.dest });
+  for (const p of collect(S.fs, ROOTS, depth())) if (!inPlan.has(p)) {
+    const t = typeOf(p), d = !usePlan && tk.has(t) ? destFor(t) : null;
+    items.push({ src: p, kind: kindOf(t), dest: d && p.slice(0, p.lastIndexOf('/')) !== d ? d : null });
+  }
+  const rootOf = p => ROOTS.find(r => p.startsWith(r + '/'));
+  const hot = S.phase === 'moving' && S.plan && S.plan.rows[S.step];
+  const hotKey = hot && { src: rootOf(hot.src), kind: kindOf(typeOf(hot.src)), dest: hot.dest };
+  const STAY = '\0stay';
+  const cols = [
+    ROOTS.map(r => [r, base(r)]),
+    KIND_ORDER.filter(k => items.some(i => i.kind === k)).map(k => [k, k]),
+    [...[...new Set(items.filter(i => i.dest).map(i => i.dest))].sort().map(d => [d, base(d)]), ...(items.some(i => !i.dest) ? [[STAY, 'Left in place']] : [])]
+  ];
+  const keyOf = [i => rootOf(i.src), i => i.kind, i => i.dest || STAY];
+  const W = 520, X = [0, 195, 380], NW = [130, 120, 140], TOP = 22, NH = 32, GAP = 8;
+  const nodes = cols.map((col, c) => col.map(([id, name], j) => ({ id, name, n: items.filter(i => keyOf[c](i) === id).length, y: TOP + j * (NH + GAP), out: [], in: [] })));
+  const H = TOP + Math.max(...nodes.map(col => col.length)) * (NH + GAP) - GAP + 2;
+  const links = [];
+  for (const c of [0, 1]) for (const a of nodes[c]) for (const b of nodes[c + 1]) for (const taken of [true, false]) {
+    const n = items.filter(i => keyOf[c](i) === a.id && keyOf[c + 1](i) === b.id && !!i.dest === taken).length;
+    if (!n) continue;
+    const kind = c === 0 ? b.id : a.id;
+    const hotL = hotKey && taken && hotKey[['src', 'kind'][c]] === a.id && (c === 0 ? hotKey.kind : hotKey.dest) === b.id;
+    const l = { c, a, b, n, taken, kind, hot: hotL }; links.push(l); a.out.push(l); b.in.push(l);
+  }
+  // Spread each node's line ends evenly down its edge, in the order of the nodes they connect to.
+  for (const col of nodes) for (const nd of col) { nd.out.forEach((l, j) => { l.y1 = nd.y + (j + 1) * NH / (nd.out.length + 1); }); nd.in.forEach((l, j) => { l.y2 = nd.y + (j + 1) * NH / (nd.in.length + 1); }); }
+  const KC = k => `var(--k-${k.toLowerCase()})`;
+  const defs = '<defs>' + KIND_ORDER.map(k => `<marker id="ah-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:${KC(k)}"></path></marker>`).join('')
+    + '<marker id="ah-off" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"></path></marker></defs>';
+  const running = !!hotKey;
+  const bands = links.map(l => {
+    const x1 = X[l.c] + NW[l.c], x2 = X[l.c + 1] - 3, m = (x1 + x2) / 2;
+    const w = (1.2 + Math.min(2, Math.sqrt(l.n) * .55)) * (l.hot ? 1.6 : 1);
+    const col = l.taken ? KC(l.kind) : 'var(--muted)';
+    const op = l.hot ? 1 : running ? .25 : l.taken ? .55 : .45;
+    const d = `M${x1} ${l.y1.toFixed(1)}C${m} ${l.y1.toFixed(1)} ${m} ${l.y2.toFixed(1)} ${x2} ${l.y2.toFixed(1)}`;
+    // moving dots show direction; only on taken lines, hidden under reduced motion
+    const dots = l.taken && (!running || l.hot) ? `<path class="fl${l.hot ? ' hot' : ''}" d="${d}" style="stroke:${col};stroke-width:${(w + 1.6).toFixed(2)}"></path>` : '';
+    return `<path d="${d}" fill="none" style="stroke:${col};stroke-width:${w.toFixed(2)};opacity:${op}${l.taken ? '' : ';stroke-dasharray:3 3'}" marker-end="url(#ah-${l.taken ? l.kind : 'off'})"><title>${l.n} ${l.kind}</title></path>${dots}`;
+  }).join('');
+  const clip = (t, w) => t.length * 6.6 > w ? t.slice(0, Math.floor(w / 6.6) - 1) + '…' : t;
+  const boxes = defs + nodes.map((col, c) => col.map(nd => {
+    const off = c === 1 && !items.some(i => i.kind === nd.id && i.dest);
+    // a destination takes its colour when every file reaching it is one kind
+    const inK = [...new Set(nd.in.filter(l => l.taken).map(l => l.kind))];
+    const kc = off ? null : c === 1 ? nd.id : c === 2 && inK.length === 1 ? inK[0] : null;
+    const x = X[c], y = nd.y, my = y + NH / 2 - 2;
+    const icon = c === 1 ? `<circle class="bar" cx="${x + 13}" cy="${my}" r="4"></circle>`
+      : nd.id === STAY ? `<path class="ic" d="M${x + 9} ${my}h8m-3 -3l3 3l-3 3"></path>`
+      : `<path class="ic" d="M${x + 8} ${my - 4}h4l1.5 1.5h5.5v6.5h-11z"></path>`;
+    const tx = x + 24, share = items.length ? (NW[c] - 16) * nd.n / items.length : 0;
+    return `<g class="nd${kc ? ' k' : ''}${nd.id === STAY ? ' stay' : ''}${off ? ' off' : ''}"${kc ? ` style="--kc:${KC(kc)}"` : ''}><title>${esc(c === 1 || nd.id === STAY ? nd.name : tilde(nd.id))}: ${nd.n}</title>`
+      + `<rect class="bx" x="${x}" y="${y}" width="${NW[c]}" height="${NH}" rx="7"></rect>${kc ? `<rect class="bar" x="${x}" y="${y + 6}" width="2.5" height="${NH - 12}" rx="1.2"></rect>` : ''}${icon}`
+      + `<text x="${tx}" y="${my + 4}">${esc(clip(nd.name, NW[c] - 24 - 26))}</text>`
+      + `<text class="c" x="${x + NW[c] - 8}" y="${my + 4}" text-anchor="end">${nd.n}</text>`
+      + `<rect class="sh" x="${x + 8}" y="${y + NH - 6}" width="${share.toFixed(1)}" height="2" rx="1"></rect></g>`;
+  }).join('')).join('');
+  const heads = ['FROM', 'WHAT', 'TO'].map((t, c) => `<text class="hd" x="${X[c]}" y="12">${t}</text>`).join('');
+  const svg = $('flowSvg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = heads + bands + boxes;
+  const taken = items.filter(i => i.dest), stay = items.length - taken.length;
+  const to = [...new Set(taken.map(i => i.dest))].map(d => `${taken.filter(i => i.dest === d).length} to ${base(d)}`).join(', ');
+  const cap = (taken.length ? `${taken.length} file${taken.length === 1 ? '' : 's'} ${usePlan && ['done', 'cancelled'].includes(P) ? (S.op === 'copy' ? 'copied' : 'moved') : 'go'}: ${to}.` : 'Nothing is taken yet.') + (stay ? ` ${stay} stay where they are.` : '');
+  $('flowCap').textContent = cap;
+  svg.setAttribute('aria-label', 'Where files go. ' + cap);
+}
+
+function renderTree(el, label, roots, isSrc) {
+  const d = depth(), tk = new Set(ticked());
+  let html = `<span class="label"><span>${label}</span>${isSrc ? '<span>muted = not taken</span>' : ''}</span>`;
+  for (const root of roots) {
+    const items = new Map();
+    const add = (p, k) => { if (p === root || p.startsWith(root + '/')) items.set(p, Object.assign(items.get(p) || {}, k)); };
+    for (const p of S.fs) add(p, { file: true });
+    for (const p of S.ghosts) if (!S.fs.has(p)) add(p, { file: true, ghost: true });
+    for (const p of S.trashed) add(p, { file: true, ghost: true, trash: true });
+    for (const x of S.dirs) add(x, { dir: true });
+    for (const x of S.ghostDirs) add(x, { dir: true, ghost: true });
+    for (const p of [...items.keys()]) { let x = p.slice(0, p.lastIndexOf('/')); while (x.length > root.length && x.startsWith(root + '/')) { add(x, { dir: true }); x = x.slice(0, x.lastIndexOf('/')); } }
+    add(root, { dir: true });
+    for (const p of [...items.keys()].sort()) {
+      const it = items.get(p), rel = p === root ? '' : p.slice(root.length + 1), depthN = rel ? rel.split('/').length : 0;
+      if (!isSrc && depthN > 1) continue;
+      if (!isSrc && it.dir && p !== root) continue;
+      const kids = [...items.keys()].some(q => q.startsWith(p + '/') && !items.get(q).ghost);
+      let cls = it.dir ? 'dir' : '', note = '';
+      if (p === root) cls += ' root';
+      if (it.ghost) { cls += ' ghost'; note = it.trash ? 'moved to Trash' : it.dir ? 'removed, emptied by this run' : 'moved'; }
+      else if (it.dir && !kids && p !== root) note = 'empty, left alone';
+      else if (base(p) === '.DS_Store') { cls += ' skip'; note = 'always skipped'; }
+      else if (isSrc && !it.dir) {
+        if (d !== 'all' && depthN > d) { cls += ' out'; note = 'deeper than chosen'; }
+        else if (!tk.has(typeOf(p))) { cls += ' out'; note = 'type not ticked'; }
+        else cls += ' in';
+        if (S.op === 'copy' && S.journal.some(r => r.src === p) && S.phase !== 'undone') note = 'copied';
+      } else if (S.arrived.has(p)) { cls += ' new'; note = S.op === 'copy' ? 'copy' : ''; }
+      html += `<div class="t ${cls}" style="--d:${depthN}">${esc(p === root ? tilde(p) : base(p))}${it.dir && p !== root ? '/' : ''}${note ? `<em>${note}</em>` : ''}</div>`;
+    }
+  }
+  el.innerHTML = html;
+}
+
+const NODES = [['ready', 'Ready', 'pick depth, types'], ['preview', 'Live plan', 'updates as you go'], ['check', 'Plan check', 'still the same?'],
+  ['moving', 'Running', 'logged as it goes'], ['done', 'Done', 'undo offered'], ['undone', 'Undone', 'all reversed']];
+function renderMap() {
+  const on = S.check ? 'check' : { previewed: 'preview', moving: 'moving', done: 'done', cancelled: 'done', undoing: 'done', undone: 'undone' }[S.phase] || 'ready';
+  $('nodes').innerHTML = NODES.map(([id, t, sub], i) => {
+    const x = 10 + i * 150;
+    return `<g class="node ${id === on ? 'on' : ''}"><rect x="${x}" y="80" width="104" height="46" rx="7"></rect>`
+      + `<text x="${x + 52}" y="100" text-anchor="middle" font-size="14" font-weight="600">${t}</text>`
+      + `<text class="sub" x="${x + 52}" y="116" text-anchor="middle">${sub}</text></g>`;
+  }).join('');
+}
+
+// Live preview: every change re-plans at once. The run still re-plans under the lock and compares hashes.
+function invalidate() {
+  if (['idle', 'error', 'previewed', 'changed'].includes(S.phase)) {
+    S.step = -1;
+    if (!ticked().length) { S.plan = null; S.phase = 'idle'; }
+    else try { S.plan = plan(S.fs, ROOTS, destArg(), opts()); S.hash = S.plan.hash; S.phase = 'previewed'; }
+    catch (e) { S.error = e.message; S.plan = null; S.phase = 'error'; }
+  }
+  render();
+}
+
+async function doRun() {
+  S.check = true; render();
+  await sleep(500);
+  S.check = false;
+  const again = plan(S.fs, ROOTS, destArg(), opts());
+  if (again.hash !== S.hash) { S.plan = again; S.hash = again.hash; S.phase = 'changed'; render(); return; } // show the new plan; the user runs it after a look
+  S.phase = 'moving'; S.cancel = false; S.journal = [];
+  S.ghosts.clear(); S.ghostDirs.clear(); S.arrived.clear(); S.trashed.clear();
+  for (let i = 0; i < S.plan.rows.length; i++) {
+    S.step = i; render();
+    await sleep(380);
+    const r = S.plan.rows[i];
+    if (S.op === 'move') { S.fs.delete(r.src); S.ghosts.add(r.src); }
+    S.fs.add(r.target); S.arrived.add(r.target); S.journal.push(r);
+    if (S.cancel) break; // finish the current file, then stop
+  }
+  S.step = -1;
+  if (S.cancel) { S.phase = 'cancelled'; render(); return; }
+  if (S.op === 'move') for (const r of S.journal) { // remove only folders this run emptied
+    const x = r.src.slice(0, r.src.lastIndexOf('/'));
+    if (S.dirs.has(x) && ![...S.fs].some(p => p.startsWith(x + '/'))) { S.dirs.delete(x); S.ghostDirs.add(x); }
+  }
+  S.phase = 'done'; render();
+}
+
+async function doUndo() {
+  S.phase = 'undoing'; render();
+  for (const r of [...S.journal].reverse()) {
+    await sleep(240);
+    S.fs.delete(r.target); S.arrived.delete(r.target);
+    if (S.op === 'copy') S.trashed.add(r.target);
+    else {
+      const x = r.src.slice(0, r.src.lastIndexOf('/'));
+      if (S.ghostDirs.delete(x)) S.dirs.add(x); // mkdir -p
+      S.fs.add(r.src); S.ghosts.delete(r.src);
+    }
+    render();
+  }
+  S.phase = 'undone'; render();
+}
+
+$('actions').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const a = b.dataset.a;
+  if (a === 'run') doRun();
+  if (a === 'cancel') { S.cancel = true; $('status').textContent = 'Finishing the current file…'; }
+  if (a === 'undo') doUndo();
+  if (a === 'open') { const t = $('dstTree'); t.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 900); }
+  if (a === 'reset') { fresh(); invalidate(); }
+});
+$('types').addEventListener('change', e => { const t = e.target.dataset.t; if (!t) return; e.target.checked ? S.unticked.delete(t) : S.unticked.add(t); invalidate(); });
+$('allT').addEventListener('click', () => { S.unticked.clear(); invalidate(); });
+$('kinds').addEventListener('change', e => {
+  const k = e.target.dataset.k; if (!k) return;
+  const ts = found().map(([t]) => t).filter(t => kindOf(t) === k);
+  const all = ts.every(t => !S.unticked.has(t));
+  ts.forEach(t => all ? S.unticked.add(t) : S.unticked.delete(t));
+  invalidate();
+});
+document.querySelectorAll('input[name="scen"]').forEach(r => r.addEventListener('change', () => { SC = r.value; fresh(); invalidate(); }));
+$('noneT').addEventListener('click', () => { found().forEach(([t]) => S.unticked.add(t)); invalidate(); });
+$('depth').addEventListener('change', invalidate);
+document.querySelectorAll('input[name="op"]').forEach(r => r.addEventListener('change', () => { S.op = r.value; invalidate(); }));
+$('choose').addEventListener('click', () => { S.dest = DESTS[(DESTS.indexOf(S.dest) + 1) % DESTS.length]; S.arrived.clear(); invalidate(); });
+$('tpl').addEventListener('input', invalidate);
+document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', () => { S.mode = r.value; S.arrived.clear(); invalidate(); }));
+// Demo "Choose…": cycles the kind's home folder, a ~/Sorted folder, and (Other only) leaving files in place.
+$('kindDests').addEventListener('click', e => {
+  const k = e.target.dataset && e.target.dataset.kd; if (!k) return;
+  const cycle = [KIND_HOME[k] ? HOME + KIND_HOME[k] : null, HOME + '/Sorted/' + k];
+  S.kindDest[k] = cycle[(cycle.indexOf(S.kindDest[k]) + 1) % cycle.length]; S.arrived.clear(); invalidate();
+});
+$('extra').addEventListener('click', () => { S.fs.add(EXTRA); S.extra = true; render(); });
+$('reset').addEventListener('click', () => { fresh(); invalidate(); });
+
+fresh(); invalidate();
+</script>

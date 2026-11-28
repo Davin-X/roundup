@@ -1,0 +1,437 @@
+# Roundup — Sort files from many folders
+
+Status: proposal for a new, standalone tool. The app is **Roundup** (App Store subtitle: "Sort files from many folders"); the command is `roundup`.
+
+## Summary
+
+A new Mac tool: a **Roundup…** Finder action, its own window, and a
+`roundup` command line that the window drives.
+Select any number of folders and files, and the window shows every file type it
+found in them, with counts. Tick the types you want, choose how deep into the
+subfolders to look, pick **Move** or **Copy**, and get all of those files in one
+destination folder, flat, optionally renamed. You see every planned file before
+anything changes, and Undo reverses the run.
+
+Two promises define the feature:
+
+1. **The plan you see is the plan that runs.** If anything would change
+   it, the run stops before it touches a single file.
+2. **It never overwrites a file.** A name clash gets a ` (2)` suffix.
+
+It is built from scratch and shares no code with Merge Folders. Everything it
+needs (planner, lock, undo journal, window) is specified here.
+
+## Who it is for
+
+Any Mac user whose files are spread across Downloads, the Desktop, camera
+imports and project folders, and who wants them in one place without learning a
+tool. So the window speaks plain words. It says Photos, not `heic`. It says
+"Every folder inside", not depth. Renaming means typing a name, not writing a
+template. The exact extensions and tokens are still there for those who look for
+them, one click away.
+
+## Product decisions
+
+- **One folder, or a folder per kind.** By default every file goes to one
+  destination. **Sort by kind** sends each group to its own folder instead:
+  Photos to `~/Pictures`, Videos to `~/Movies`, Documents to `~/Documents`,
+  Audio to `~/Music`. Each can be changed. Other has no natural home, so it
+  defaults to "Leave where they are" until a folder is chosen.
+- Flatten: files land directly in their destination and source subfolders are
+  not recreated.
+- **Move** is the default, with **Copy** beside it. Copy never changes the
+  sources.
+- **Subfolder depth** defaults to all levels. The other choices are top level
+  only, or up to 1, 2 or 3 levels of subfolders.
+- **File types** come from what is actually in the selection at the chosen
+  depth, so nobody has to remember or type extensions. They are grouped into
+  Photos, Videos, Documents, Audio and Other (the list is under CLI). All
+  types start ticked.
+- **Rename** takes a plain name: `Trip to Goa` gives `Trip to Goa-001.jpg`,
+  `Trip to Goa-002.heic`, and so on. Text with `{` in it is read as a template
+  instead (see Rename).
+- Number files in the order of their full source paths, sorted bytewise
+  (`LC_ALL=C`) across all selected items combined. Finder selection order
+  doesn't matter, so the same selection always numbers the same way.
+  With Sort by kind, files are grouped by destination first, then in that
+  order.
+- Skip `.DS_Store`. Include every other hidden file.
+- Skip the destination folder if it is selected. Also skip
+  any selected file that already sits directly in the destination. Refuse a
+  destination inside a selected folder.
+
+## Finder flow
+
+A Finder Sync extension adds **Roundup…** to the context menu for selected
+items. It opens the app with `roundup://open?path=…`, one `path` per item.
+The app accepts only absolute paths that exist and are readable, and ignores
+the rest; a URL with no valid path opens nothing.
+
+The Roundup window reads top to bottom as from → what → to:
+
+1. **From**: the selected folders and files, one per line, each with its file
+   count.
+2. **Look in**: a pop-up button with Just these folders, + 1 folder down,
+   + 2 folders down, Every folder inside (the default). These map to
+   `--depth 1`, `2`, `3` and no `--depth`.
+3. **What to take**: one checkbox per group that is present, with its count
+   (`Photos 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
+   mixed when only some of its types are ticked. A disclosure, **Choose exact
+   file types**, opens the per-type checkboxes, largest first (`JPG 412`,
+   `HEIC 380`, `No extension 2`), with **All** and **None** buttons. A total
+   line under both reads "794 of 819 files selected".
+4. **Action**: a segmented control, Move | Copy.
+5. **New name** (optional): a text field with the placeholder "Keep the
+   original names", and a hint showing the first result, such as "IMG_0001.JPG
+   becomes Trip to Goa-001.JPG".
+6. **To**: a segmented control, **One folder | Sort by kind**, placed last so
+   it sits right above the run button.
+   - One folder: the destination and its Choose button.
+   - Sort by kind: one row per ticked group, such as `Photos → ~/Pictures
+     [Choose…]`. The Other row starts as "Leave where they are". Unticking a
+     group removes its row.
+   - The preview pane lists the files under one heading per destination, and
+     the status reads "412 to Pictures, 22 to Movies, 3 to Documents".
+7. The preview pane: the planner's dry-run output, one file per line.
+8. **Move Files** or **Copy Files**, Cancel while running, then Open Folder,
+   Done and **Undo** afterwards. There is no Preview button: the preview is
+   always live.
+
+The type list is built by `roundup --types`. The window calls it
+when it opens and again whenever the depth changes. "Scanning…" shows while it
+runs, and the call is cancelled if the window closes. Types keep their ticks
+across depth changes, and a type that appears for the first time starts ticked.
+
+**Live preview.** Any change to the action, depth, types, name or destination
+runs the dry run again, 300 ms after the last change, and cancels a dry run
+still in progress. While it runs, the old list dims and the run button is
+disabled, so the button always acts on the list on screen. With no type
+ticked, the status reads "Tick at least one kind of file." Label every
+control for VoiceOver, keep the standard key-view order, and use semantic
+system colors.
+
+## Dialogs
+
+Sheets drop from the window's title bar. Each one says what happened to the
+files and what each button will do. The default button is the safe or
+expected next step.
+
+| When | Title | Buttons |
+| --- | --- | --- |
+| Running | Moving 15 files… (bar in kind colours, current file, `6 of 15`) | Stop |
+| Finished | 15 files moved (one line per destination, folders tidied) | **Done**, Show in Finder, Undo |
+| Plan check failed | Your files changed since this plan | **Show New Plan**, Cancel |
+| Some failed | 13 moved, 2 couldn't be (each file with its reason) | **Done**, Show in Finder, Undo |
+| Destination inside a source | Choose a different folder | **Choose…**, Cancel |
+| Undo of a copy | Remove the 15 copies? They go to the Trash | **Move Copies to Trash**, Cancel |
+| Window closed during a run | Notification: 15 files moved to Pictures… | Show, Undo |
+
+Choose… opens the standard folder picker in the kind's usual home, with folders
+inside the selection disabled. Undo of a move needs no confirmation: it is
+itself undone by running again.
+
+## Plan check
+
+The live preview and the run use the same planner (one function). A dry run
+prints every planned file and then one line:
+
+```text
+plan: 3f9a1c0e7b2d4a65
+```
+
+The value is the first 16 hex characters of a SHA-256 over the operation (`M`
+or `C`), every destination (sorted), and every `source\0target\0` pair, in plan order. The
+app keeps the value from the dry run on screen and passes it to the real run as
+`--plan 3f9a…`. Under the destination lock, the real run plans again, hashes,
+and refuses with `plan changed` (exit 1, nothing touched) if the values
+differ. The window then shows the new plan with "Your files changed since this
+plan", and the user runs again after a look. That covers a file that was added, removed or renamed, and a
+destination name that became occupied. On the CLI, `--plan` is optional.
+
+Writes use `mv -n` and then check the result. The lock keeps other Roundup
+runs out. `mv -n` cannot fully stop another app from
+creating the same name in the instant between the check and the write: macOS
+`mv` checks and then renames. If a write is refused because its target has
+appeared, the run **stops** as stale. Completed work stays in the journal and
+can be undone, and the exit status is 1. Other per-file errors, such as a
+permission problem, are reported and the run continues.
+
+## File collection, depth and types
+
+- Walk each selected folder with
+  `find ROOT [-maxdepth N] -name .DS_Store -prune -o \( -type f -o -type l \) -print0`.
+- `--depth N` maps directly onto `find -maxdepth N`:
+  - `1` means only files directly inside the selected folder.
+  - `2` adds one level of subfolders, and so on.
+  - Leaving it out means all levels.
+- A selected file or symlink always counts as a single item, whatever the
+  depth.
+- Symlinks are items, named by the link itself and never followed. This
+  includes links to folders and broken links.
+- Folders are never items.
+- Canonicalize every root with `cd -P`, then put all items from all roots
+  through one `LC_ALL=C sort -z -u`. That single step sets the numbering order
+  and removes a file selected both directly and through its folder.
+- Take the file list once, before any change.
+
+**Type of a file**: its final extension, lowercased: the text after the last
+dot. A name that starts with a dot and has no other dot (`.env`), or
+has no dot at all (`README`), has **no extension**.
+
+**`--types`** prints one line per type found at the given depth, as
+`count<TAB>type`, sorted by count then by name. `type` is the lowercase
+extension, or `.` for no extension:
+
+```text
+412	jpg
+380	heic
+22	mov
+2	.
+```
+
+**`--ext LIST`** takes extensions separated by commas or spaces, with an
+optional leading `.` or `*.`, in any capitalization. `jpg, *.PNG` means
+`jpg png`. A lone `.` means "files with no extension". Any other token that is
+empty after normalizing (such as `*.`) is an error. With no `--ext`, every type
+is included. The window always passes the ticked types explicitly, so the plan
+check also catches a new type appearing after the dry run.
+
+No matching files is a successful no-op: print `nothing to move` and exit 0.
+
+## Rename template
+
+The template is optional. Without one, each file keeps its name.
+
+The window's **New name** field turns plain text into a template: `Trip to Goa`
+is sent as `Trip to Goa-{n}`. Text that has a `{` in it is sent unchanged. The
+CLI always takes `--rename` exactly as given.
+
+| Token | Meaning |
+| --- | --- |
+| `{name}` | Original filename without its final extension |
+| `{ext}` | Original final extension, including the dot; empty if none |
+| `{n}` | 1-based position among the files going to the same destination, zero-padded to the digit count of that destination's file count |
+
+Rules:
+
+- If the template has no `{ext}`, the original extension is appended.
+  `Trip-{n}` turns `IMG_0001.JPG` into `Trip-001.JPG` when 100–999 files are
+  planned. `{ext}` already contains the dot, so write `{n}{ext}`, not
+  `{n}.{ext}`.
+- 9 files give `1`–`9`; 128 files give `001`–`128`. Skipped items are not
+  counted.
+- A template must contain `{name}` or `{n}`, or every file would get the same
+  name.
+- Unknown `{…}` text stays literal.
+- Every generated name is checked before anything changes. It must not be
+  empty, `.` or `..`, must not contain `/`, and must be at most 255 bytes. One
+  bad name fails the whole run with that file named in the error.
+
+## Collisions
+
+The planner reserves names for the whole plan in memory, seeded with the names
+already in each destination and compared case-insensitively (the default on a
+Mac). Collisions between incoming files, and with existing files, take the
+first free `name (2).ext`, `name (3).ext`, and so on. The dry run and the run both plan
+this way, so they always agree. On a case-sensitive destination,
+that can add an unneeded ` (2)` to names that differ only in case. That is
+safe, and it shows up in the preview.
+
+## Move and Copy
+
+- **Move**: `mv -n`, then check that the source is gone.
+- **Copy**: `cp -c -pP` to a temporary `.roundup-XXXXXX` file inside the
+  destination, then `mv -n` it to its planned name. If `cp -c` fails, the
+  temporary file is removed and the copy is retried once with plain `cp -pP`.
+  - `-p` keeps dates, permissions and extended attributes. `-P` copies a
+    symlink as a link.
+  - If the copy fails, or the run is cancelled, the temporary file is removed.
+    A temporary file is never journaled.
+  - The sources are never touched, and Copy never cleans up folders.
+
+## Speed
+
+A single folder can hold 10,000 files, so the common cases must not wait
+on file sizes:
+
+- **A move within one volume is a rename.** Cost does not depend on file size,
+  so 40 GB of RAW files move as fast as 40 KB of notes.
+- **A copy within one APFS volume is a clone.** `cp -c` finishes at once and
+  uses no extra disk space until either copy is edited. Copying to an external
+  drive is a real copy, and the window shows its progress per file.
+- **One scan feeds everything.** Opening the window, or changing Look in, runs a
+  single `find` for `--types`. Ticking types, changing the name or switching
+  Move and Copy only re-plans from that scan; it does not walk the disk again.
+- **The preview pane shows the first 500 rows**, then "…and 9,500 more". The
+  plan check still covers every row.
+- The per-file cost is one `mv` or `cp` process.
+  Before release, time 10,000 small files on the test machine and put the
+  numbers in the release notes. If scanning and previewing take more than a few
+  seconds, batch the work with `xargs` before adding anything else.
+
+## CLI
+
+```sh
+roundup [--copy] [--depth N] [--ext LIST | --route LIST=DIR ...] \
+           [--rename TEMPLATE] [--to DIR] [--dry-run] [--plan HASH] [--keep] [--notify] ITEM...
+roundup --types [--depth N] ITEM...
+roundup --undo [JOURNAL]
+```
+
+```sh
+# What file types are in these four folders, at most two levels deep?
+roundup --types --depth 2 ~/DCIM/100APPLE ~/DCIM/101APPLE \
+  ~/Downloads/Album ~/Desktop/Export
+
+# Copy only the photos from them into one folder
+roundup --copy --depth 2 --ext jpg,heic,png --to ~/Pictures/Trip \
+  ~/DCIM/100APPLE ~/DCIM/101APPLE ~/Downloads/Album ~/Desktop/Export
+
+# Show the plan for renamed PSDs without changing anything
+roundup --ext psd --rename 'art-{n}' --to ~/Archive --dry-run ./projects
+```
+
+The window's groups are fixed lists of lowercase extensions. Any type that is
+in none of them shows under Other:
+
+| Group | Extensions |
+| --- | --- |
+| Photos | jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 |
+| Videos | mov mp4 m4v avi mkv mts |
+| Documents | pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv |
+| Audio | mp3 m4a wav aiff aif flac |
+
+The CLI has no groups. The window expands them into `--ext`.
+
+**`--route LIST=DIR`** can be repeated. Files whose type is in `LIST` (the
+same syntax as `--ext`) go to `DIR`. With routes, `--to` is optional and takes
+every type no route names. Without it, those files are not taken. These are
+errors: `--route` together with `--ext`, a type in two routes, a missing or
+non-folder `DIR`, and any `DIR` inside a selected folder. The window sends one
+`--route` per group with a folder.
+
+```sh
+# Ten messy folders: photos to Pictures, videos to Movies, PDFs and docs to Documents
+roundup --route jpg,jpeg,heic,png=~/Pictures \
+  --route mp4,mkv,mov=~/Movies --route pdf,doc,docx=~/Documents ~/Downloads/*/
+```
+
+## Undo journal
+
+- One journal per run, in `~/Library/Application Support/Roundup/`.
+  `--undo` with no argument takes the latest.
+- A journal starts with one record, `move` or `copy`, then source/target
+  pairs. A run can have several destinations, so none is stored. Each
+  target's folder is its destination.
+- `--undo` on a move journal moves each file back with `mv -n`. If the original
+  path is taken, that item fails and stays in the journal.
+- `--undo` on a copy journal moves each copy that is still there **to the
+  Trash**, never deletes it. Even if someone edited a copy after the run,
+  nothing is lost. A copy that is already gone is reported and dropped from the
+  journal.
+- Using the Trash in `~/.Trash` with a unique name keeps this to a `mv -n`,
+  with no Finder scripting prompt.
+  `shortcut: no Finder "Put Back" for these items; switch to Finder's delete if users ask.`
+
+## Locking, cancel and cleanup
+
+- Lock every destination with a `mkdir` lock directory, in sorted order so two runs cannot deadlock, and
+  release them all on exit. `--undo` locks the folders of the journal's
+  targets the same way.
+- Create the undo journal **before** the first change. If it can't be created
+  or written, stop before changing anything (or right after the last journaled
+  item). There is no "carry on without undo" mode: a change without an undo
+  record is the one data-loss path we can close.
+- Cancel finishes the current file (or removes the partial copy), journals what
+  is complete, skips cleanup, and exits 130.
+- After a successful **move** run, and unless `--keep` is given, remove only the
+  folders that **this run emptied**. For each folder a file was moved out of,
+  walking up to its selected root: if only a `.DS_Store` is left, delete that
+  file, then `rmdir`. Folders that were already empty are left alone. Undo
+  recreates missing parent folders with `mkdir -p`.
+
+## Errors and exit status
+
+| Case | Exit |
+| --- | --- |
+| Success, or nothing matched | 0 |
+| Bad filter, bad depth, bad template, destination inside a source, lock timeout, journal failure | 1, nothing changed |
+| Plan changed, or a target appeared during the run | 1, completed work undoable |
+| Some per-file failures | 1, completed work undoable |
+| Cancelled | 130 |
+
+The last line is a summary,
+`moved N · renamed N · skipped N · failed N` (`copied N` for Copy), which the
+window shows as is. Each failure line names the source file.
+
+## Tests
+
+`tests/test_roundup.sh`, run against temporary folders:
+
+1. `--types`: counts per type, mixed case merged (`JPG` + `jpg`), `.` for
+   `README` and `.env`, `.DS_Store` absent, order by count.
+2. `--depth`: `1` takes only top-level files; `2` adds one level; no flag takes
+   everything; a selected file is always included; `0` and non-numbers are
+   refused.
+3. `--ext`: `jpg, *.PNG`, a lone `.`, `*.` refused.
+4. Collection: four roots flatten into one folder; a file selected twice is
+   handled once; dotfiles included; symlinks handled as links.
+5. Ordering: numbering follows the C sort of full paths across roots, including
+   the `a/` vs `a-b/` case.
+6. Template: `{name}`, `{ext}`, `{n}` padding at 9 and 128 files, extension
+   appended, and refusal of a template with no `{name}`/`{n}`, a `/` in the
+   result, or an over-long name.
+7. Collisions: two incoming files with the same name, and an existing file in
+   the destination.
+8. `--dry-run` changes nothing and prints a `plan:` line that is the same on
+   two runs.
+9. `--plan`: the matching hash runs; a hash taken before adding a source file
+   or occupying a target refuses and changes nothing.
+10. Copy: the sources are unchanged, the copies keep their mtime, and no
+    `.roundup-*` file is left after a success, a failure or a cancel.
+11. Undo: a move journal restores files, including into pruned folders; a copy
+    journal moves the copies to the Trash and leaves the sources alone.
+12. Cleanup: folders a move emptied are removed; an already-empty folder
+    survives; `--keep` and Copy keep everything.
+13. Journal failure (read-only journal folder) changes nothing.
+14. A destination inside a source is refused; a selected destination folder,
+    and a file already in it, are skipped.
+15. `--route`: jpg and mp4 land in two folders, each numbered from 1; a type
+    in two routes, `--route` with `--ext`, and a route inside a source are
+    refused; unrouted types go to `--to` or are left alone; one `--undo`
+    reverses both folders.
+
+Before release, check by hand in Finder:
+
+- **Roundup…** opens the window with the selection.
+- Selecting 4 folders lists their types with counts.
+- Changing the depth updates the counts.
+- Move → Undo and Copy → Undo both work.
+- Changing any control updates the list within a moment, and the run button
+  waits for it.
+- Cancel during a large copy leaves no temporary file.
+- Copy within the home volume is instant and free space barely changes; copy to
+  an HFS+ or exFAT drive falls back to a full copy and still works.
+- Ticking Photos only, with `.xmp` files present, shows the sidecar warning.
+- A plain New name gives `Name-001…`; text with `{` is used as a template.
+- Ask two people who don't use Terminal, without help, to gather their files.
+  Note every place they hesitate.
+
+## Deferred
+
+- Regex and find/replace, metadata-based names, presets and saved rules,
+  folder watching.
+- Filtering by size or date.
+- Sorting into folders by date (`2024/07`).
+- Choosing a destination per exact type in the window (the CLI's `--route`
+  already can).
+  This is the most likely next request.
+- Keeping RAW sidecars together. A `.xmp` file lands under Other, so a
+  user who ticks only Photos leaves their Lightroom edits behind. Until
+  this is built, the window shows "Tick Other too to keep .xmp edit files with
+  their photos" when a selection holds both.
+- A separate preview table, reordering files, editing the destination path as
+  text, drag-and-drop.
+- Free-space estimates before a copy, onboarding, and completion notifications
+  beyond `--notify`.
+- Recreating source folder structure.
