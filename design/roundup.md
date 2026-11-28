@@ -1,6 +1,6 @@
 # Roundup — Sort files from many folders
 
-Status: proposal for a new, standalone tool. The app is **Roundup** (App Store subtitle: "Sort files from many folders"); the command is `roundup`.
+Status: proposal for a new, standalone tool. The app is **Roundup** (tagline: "Sort files from many folders"); the command is `roundup`.
 
 ## Summary
 
