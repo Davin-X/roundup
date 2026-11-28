@@ -54,10 +54,10 @@ Manual, through the accessibility tree, not with VoiceOver speaking:
 
 ## Follow-ups
 
-- Two runs by one process in the same second get the same journal name; the
-  second is refused before any change.
-- A run cancelled before its first file leaves an empty journal, which `--undo`
-  then picks instead of the previous run.
-- Opening a folder with the app while a window is open adds a second window.
-- The window layout needs a redesign: no outer padding, weak section headings,
-  "Action" shown twice, and a large empty preview.
+- Journal regressions are covered by `sameSecondJournalsAreUniqueAndOrdered`,
+  and `latestJournalSkipsEmptyRunJournal`.
+- Opening a scratch folder through LaunchServices and the Finder `Roundup…`
+  Quick Action were checked in the running app; both populate its one window.
+  Add and Remove are disabled during a run, and external additions are ignored.
+- The window redesign is in place as two columns for settings and preview.
+  Verify spacing, section hierarchy and preview density with testers.

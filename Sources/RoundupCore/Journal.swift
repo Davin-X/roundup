@@ -1,5 +1,5 @@
 /// The undo journal: one file per run, in `~/Library/Application Support/Roundup/`, named
-/// `yyyyMMdd-HHmmss-<pid>.journal` so the latest sorts last.
+/// `yyyyMMdd-HHmmss-<pid>.journal`, with `_000001` and up for same-second runs in one process.
 ///
 /// Format: a sequence of fields, each a byte string ended by one NUL byte (a path can hold any
 /// byte but NUL, newlines included).
@@ -28,12 +28,21 @@ final class Journal {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
         stamp.locale = Locale(identifier: "en_US_POSIX")
-        path = "\(folder)/\(stamp.string(from: Date()))-\(getpid()).journal"
+        let prefix = "\(folder)/\(stamp.string(from: Date()))-\(getpid())"
         do { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) } catch {
-            throw RoundupError.journalFailed(path)
+            throw RoundupError.journalFailed(prefix + ".journal")
         }
-        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw RoundupError.journalFailed(path) }
+        var suffix = 0
+        var candidate = prefix + ".journal"
+        var handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+        while handle < 0 && errno == EEXIST {
+            suffix += 1
+            candidate = "\(prefix)_\(String(format: "%06d", suffix)).journal"
+            handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+        }
+        guard handle >= 0 else { throw RoundupError.journalFailed(candidate) }
+        path = candidate
+        fd = handle
         do { try write([operation == .move ? "move" : "copy"]) } catch {
             close(fd)
             unlink(path)

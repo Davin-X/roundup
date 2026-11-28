@@ -16,10 +16,22 @@ public struct Undone: Sendable {
 
 /// The latest journal in `folder`, or `noJournal`.
 public func latestJournal(in folder: String = journalFolder) throws -> String {
-    // shortcut: two runs in the same second sort by pid, not by time; add a sequence number if that matters.
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-    guard let last = names.filter({ $0.hasSuffix(".journal") }).sorted().last else { throw RoundupError.noJournal(folder) }
+    guard let last = names.filter({ $0.hasSuffix(".journal") && journalHasChanges(folder + "/" + $0) }).sorted().last else {
+        throw RoundupError.noJournal(folder)
+    }
     return folder + "/" + last
+}
+
+/// Ignore operation-only journals left by a run cancelled before its first change.
+private func journalHasChanges(_ path: String) -> Bool {
+    guard let data = FileManager.default.contents(atPath: path), !data.isEmpty else { return false }
+    var fields = data.split(separator: 0, omittingEmptySubsequences: false)
+    if data.last != 0 { fields.removeLast() } // drop a field cut short by a crash
+    if fields.last?.isEmpty == true { fields.removeLast() } // trailing NUL
+    guard let operation = fields.first, operation == Data("move".utf8) || operation == Data("copy".utf8) else { return false }
+    let pairFields = fields.count - 1
+    return pairFields >= 2 && pairFields.isMultiple(of: 2)
 }
 
 /// Undoes the run that wrote `journal`, last pair first, with the folders of its targets locked:

@@ -67,6 +67,31 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(t.listing() == ["dest", "dest/b.jpg", "j1", "j2", "src", "src/a.jpg", "src/c.jpg"])
 }
 
+@Test func latestJournalSkipsEmptyRunJournal() throws {
+    let t = Temp(), folder = t.folder("journals")
+    let changed = journal(["move", "/source", "/target"], in: folder)
+    let empty = folder + "/99999999-235959-999999999.journal"
+    FileManager.default.createFile(atPath: empty, contents: Data("move\0".utf8))
+
+    #expect(try latestJournal(in: folder) == changed)
+    #expect(FileManager.default.fileExists(atPath: empty))
+}
+
+@Test func sameSecondJournalsAreUniqueAndOrdered() throws {
+    let t = Temp()
+    // Stay near the start of a second so both creations use the same timestamp.
+    while Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1) > 0.5 { usleep(10_000) }
+    let second = Int(Date().timeIntervalSince1970)
+    let first = try Journal(.move, in: t.path)
+    let newer = try Journal(.move, in: t.path)
+    #expect(Int(Date().timeIntervalSince1970) == second)
+
+    try first.record("/first-source", "/first-target")
+    try newer.record("/newer-source", "/newer-target")
+    #expect(first.path != newer.path)
+    #expect(try latestJournal(in: t.path) == newer.path)
+}
+
 @Test func undoAfterAStaleStop() throws {
     let t = Temp()
     t.file("src/a.jpg"); t.file("src/b.jpg")
