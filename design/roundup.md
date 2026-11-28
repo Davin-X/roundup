@@ -42,13 +42,13 @@ them, one click away.
   not recreated.
 - **Move** is the default, with **Copy** beside it. Copy never changes the
   sources.
-- **Subfolder depth** defaults to all levels. The other choices are top level
-  only, or up to 1, 2 or 3 levels of subfolders.
+- **Subfolder depth** defaults to top level only. The other choices are up to
+  1, 2 or 3 levels of subfolders, or all levels.
 - **File types** come from what is actually in the selection at the chosen
   depth, so nobody has to remember or type extensions. They are grouped into
   Images, Videos, Documents, Audio, Code & data, Archives, Apps & installers
-  and Other / unknown (the list is under CLI). All
-  types start ticked.
+  and Other / unknown (the list is under CLI). No
+  type starts ticked.
 - **Rename** takes a plain name: `Trip to Goa` gives `Trip to Goa-001.jpg`,
   `Trip to Goa-002.heic`, and so on. Text with `{` in it is read as a template
   instead (see Rename).
@@ -75,8 +75,8 @@ The Roundup window reads top to bottom as from → what → to:
 
 1. **From**: the selected folders and files, one per line, each with its file
    count.
-2. **Look in**: a pop-up button with Just these folders, + 1 folder down,
-   + 2 folders down, Every folder inside (the default). These map to
+2. **Look in**: a pop-up button with Just these folders (the default), + 1 folder down,
+   + 2 folders down, Every folder inside. These map to
    `--depth 1`, `2`, `3` and no `--depth`.
 3. **What to take**: one checkbox per group that is present, with its count
    (`Images 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
@@ -107,7 +107,7 @@ The app calls `RoundupCore` directly and works on its typed results (`Scan`,
 output is for people only. The type list comes from a scan, made when the
 window opens and again whenever the depth changes. "Scanning…" shows while it
 runs, and the call is cancelled if the window closes. Types keep their ticks
-across depth changes, and a type that appears for the first time starts ticked.
+across depth changes, and a type that appears for the first time starts unticked.
 
 **Live preview.** Any change to the action, depth, types, name or destination
 plans again, 300 ms after the last change, and cancels a plan still in
