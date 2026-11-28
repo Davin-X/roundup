@@ -92,6 +92,18 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(try latestJournal(in: t.path) == newer.path)
 }
 
+@Test func journalNamesUseUTC() throws {
+    let t = Temp()
+    while Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1) > 0.5 { usleep(10_000) }
+    let utc = DateFormatter()
+    utc.dateFormat = "yyyyMMdd-HHmmss"
+    utc.locale = Locale(identifier: "en_US_POSIX")
+    utc.timeZone = TimeZone(identifier: "UTC")
+    let expected = utc.string(from: Date())
+    let made = try Journal(.move, in: t.path)
+    #expect((made.path as NSString).lastPathComponent.hasPrefix(expected + "-"))
+}
+
 @Test func undoAfterAStaleStop() throws {
     let t = Temp()
     t.file("src/a.jpg"); t.file("src/b.jpg")

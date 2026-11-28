@@ -1,5 +1,5 @@
 /// The undo journal: one file per run, in `~/Library/Application Support/Roundup/`, named
-/// `yyyyMMdd-HHmmss-<pid>.journal`, with `_000001` and up for same-second runs in one process.
+/// `yyyyMMdd-HHmmss-<pid>.journal` in UTC, with `_000001` and up for same-second runs in one process.
 ///
 /// Format: a sequence of fields, each a byte string ended by one NUL byte (a path can hold any
 /// byte but NUL, newlines included).
@@ -28,6 +28,7 @@ final class Journal {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
         stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.timeZone = TimeZone(identifier: "UTC") // local time sorts wrong after a time-zone or DST change
         let prefix = "\(folder)/\(stamp.string(from: Date()))-\(getpid())"
         do { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) } catch {
             throw RoundupError.journalFailed(prefix + ".journal")

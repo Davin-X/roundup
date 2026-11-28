@@ -30,7 +30,7 @@ roundup/
 ├── Sources/
 │   ├── RoundupCore/           all logic, no UI
 │   │   ├── Scan.swift           walk the selection to a depth, count types
-│   │   ├── Kinds.swift          the groups (Photos, Videos, …, Archives & installers)
+│   │   ├── Kinds.swift          the groups (Images, Videos, …, Apps & installers)
 │   │   ├── Plan.swift           selection + options → ordered rows + fingerprint
 │   │   ├── Rename.swift         plain names and {name}/{ext}/{n} templates
 │   │   ├── Run.swift            move/copy via held folder handles, RENAME_EXCL, fcopyfile, cancel

@@ -249,6 +249,8 @@ func sources(_ plan: Plan, in t: Temp) -> [String] { plan.rows.map { String($0.s
     #expect(Kind(type: "svg") == .photos)
     #expect(Kind(type: "mts") == .videos)
     #expect(Kind(type: "gz") == .archives)
-    #expect(Kind(type: "html") == .other)
+    #expect(Kind(type: "html") == .codeData)
+    #expect(Kind(type: "dmg") == .installers)
+    #expect(Kind(type: "xyz") == .other)
     #expect(Kind(type: ".") == .other)
 }

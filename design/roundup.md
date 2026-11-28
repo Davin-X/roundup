@@ -33,10 +33,10 @@ them, one click away.
 ## Product decisions
 
 - **One folder, or a folder per kind.** By default every file goes to one
-  destination. **Sort by kind** sends each group to its own folder instead:
-  Photos to `~/Pictures`, Videos to `~/Movies`, Documents to `~/Documents`,
-  Audio to `~/Music`. Each can be changed. Archives & installers and Other
-  have no natural home, so they default to "Leave where they are" until a
+  destination. **By file type** sends each group to its own folder instead:
+  Images to `~/Pictures`, Videos to `~/Movies`, Documents to `~/Documents`,
+  Audio to `~/Music`. Each can be changed. Code & data, Archives, Apps &
+  installers and Other / unknown have no natural home, so they default to "Leave where they are" until a
   folder is chosen.
 - Flatten: files land directly in their destination and source subfolders are
   not recreated.
@@ -46,7 +46,8 @@ them, one click away.
   only, or up to 1, 2 or 3 levels of subfolders.
 - **File types** come from what is actually in the selection at the chosen
   depth, so nobody has to remember or type extensions. They are grouped into
-  Photos, Videos, Documents, Audio, Archives & installers and Other (the list is under CLI). All
+  Images, Videos, Documents, Audio, Code & data, Archives, Apps & installers
+  and Other / unknown (the list is under CLI). All
   types start ticked.
 - **Rename** takes a plain name: `Trip to Goa` gives `Trip to Goa-001.jpg`,
   `Trip to Goa-002.heic`, and so on. Text with `{` in it is read as a template
@@ -54,7 +55,7 @@ them, one click away.
 - Number files in the order of their full source paths, sorted bytewise
   (by UTF-8 bytes, like `LC_ALL=C`) across all selected items combined. Finder selection order
   doesn't matter, so the same selection always numbers the same way.
-  With Sort by kind, files are grouped by destination first, then in that
+  With By file type, files are grouped by destination first, then in that
   order.
 - Skip `.DS_Store`. Include every other hidden file.
 - Skip the destination folder if it is selected. Also skip
@@ -86,10 +87,10 @@ The Roundup window reads top to bottom as from → what → to:
 5. **New name** (optional): a text field with the placeholder "Keep the
    original names", and a hint showing the first result, such as "IMG_0001.JPG
    becomes Trip to Goa-001.JPG".
-6. **To**: a segmented control, **One folder | Sort by kind**, placed last so
+6. **To**: a segmented control, **One folder | By file type**, placed last so
    it sits right above the run button.
    - One folder: the destination and its Choose button.
-   - Sort by kind: one row per ticked group, such as `Photos → ~/Pictures
+   - By file type: one row per ticked group, such as `Images → ~/Pictures
      [Choose…]`. The Other row starts as "Leave where they are". Unticking a
      group removes its row.
    - The preview pane lists the files under one heading per destination, and
@@ -347,19 +348,21 @@ roundup --ext psd --rename 'art-{n}' --to ~/Archive --dry-run ./projects
 ```
 
 The window's groups are fixed lists of lowercase extensions. Any type that is
-in none of them shows under Other:
+in none of them shows under Other / unknown:
 
 | Group | Extensions |
 | --- | --- |
-| Photos | jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 svg |
-| Videos | mov mp4 m4v avi mkv mts |
+| Images | jpg jpeg jpe heic heif png gif tif tiff webp avif bmp jp2 dng cr2 cr3 nef arw raf orf rw2 svg ico icns |
+| Videos | mov mp4 m4v avi mkv mts webm wmv mpg mpeg 3gp flv |
 | Documents | pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv |
-| Audio | mp3 m4a wav aiff aif flac |
-| Archives & installers | zip rar 7z tar gz tgz dmg pkg exe msi apk |
+| Audio | mp3 m4a wav aiff aif flac aac ogg opus wma mid midi alac |
+| Code & data | html htm css js mjs cjs jsx ts tsx json xml yaml yml toml ini cfg conf py ipynb sql db sqlite sqlite3 sh bash zsh c h cc cpp hpp java kt swift go rs php rb pl r ps1 bat cmd log terminal |
+| Archives | zip rar 7z tar gz tgz bz2 xz zst cab iso |
+| Apps & installers | dmg pkg mpkg exe msi apk deb rpm appimage ipa |
 
-Web and developer files (html, css, js, json, xml and the like) stay in Other
-on purpose: they only work next to each other, and Other starts as "Leave
-where they are". A `.tar.gz` shows as `gz`, because only the last extension
+Web and developer files (html, css, js, json, xml and the like) go in Code &
+data, which starts as "Leave where they are": they only work next to each
+other. A `.tar.gz` shows as `gz`, because only the last extension
 counts.
 
 The CLI has no groups. The window expands them into `--ext`.
@@ -510,7 +513,7 @@ Before release, check by hand in Finder:
 - Choosing a destination per exact type in the window (the CLI's `--route`
   already can).
   This is the most likely next request.
-- Keeping RAW sidecars together. A `.xmp` file lands under Other, so a
+- Keeping RAW sidecars together. A `.xmp` file lands under Other / unknown, so a
   user who ticks only Photos leaves their Lightroom edits behind. Until
   this is built, the window shows "Tick Other too to keep .xmp edit files with
   their photos" when a selection holds both.

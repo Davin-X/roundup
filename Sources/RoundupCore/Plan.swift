@@ -181,6 +181,7 @@ func fingerprint(_ operation: Operation, _ destinations: [Destination], _ rows: 
 /// The real path of a folder that may not exist yet: its nearest existing ancestor resolved, the rest appended.
 func canonical(_ path: String) -> String {
     if let real = realPath(path) { return real }
+    guard path != "." else { return path } // the current folder is gone: stop here, planning then reports it
     let ns = path as NSString
     let parent = canonical(ns.deletingLastPathComponent.isEmpty ? "." : ns.deletingLastPathComponent)
     return (parent == "/" ? "" : parent) + "/" + ns.lastPathComponent
