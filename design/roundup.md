@@ -161,8 +161,10 @@ added, removed, renamed or replaced, a destination folder that was replaced,
 and a destination name that became occupied. On the CLI, `--plan` is optional.
 
 **Folders are held, not looked up again.** When the run starts it opens every
-destination folder and every source folder, checks each one's identity against
-the plan, and from then on works through those open handles
+destination folder and checks its identity against the plan. Source folders
+are opened and checked the same way, one at a time as the run reaches them
+(a selection can span thousands of folders, more than a process may hold
+open). All work goes through those open handles
 (`renameatx_np(srcdir, name, destdir, target, RENAME_EXCL)`). If someone
 replaces a folder at the same path mid-run, files still go to, and come from,
 the folder that was checked.
