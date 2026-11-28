@@ -16,7 +16,8 @@ struct Roundup: AsyncParsableCommand {
     @Flag(help: "List the types found, as count<TAB>type.") var types = false
     @Option(name: .customLong("plan"), help: "The plan code a dry run printed: refuse if the files changed since.") var expected: String?
     @Flag(help: "Keep the folders a move empties.") var keep = false
-    @Argument(help: "Folders and files to gather from.") var items: [String]
+    @Flag(help: "Undo the latest run, or the run whose journal is given.") var undo = false
+    @Argument(help: "Folders and files to gather from; with --undo, at most one journal.") var items: [String] = []
 
     func run() async throws {
         let command = self
@@ -36,6 +37,17 @@ struct Roundup: AsyncParsableCommand {
     }
 
     func roundup() throws {
+        if undo {
+            guard items.count <= 1 else { throw fail("--undo takes at most one journal") }
+            let undone = try RoundupCore.undo(items.first.map(expand) ?? latestJournal())
+            for target in undone.gone { warn("\(target): already gone") }
+            for failure in undone.failures { warn("\(failure.source): \(failure.reason)") }
+            print("\(undone.operation == .move ? "moved back" : "copies in the Trash") \(undone.undone) · failed \(undone.failures.count)")
+            if undone.cancelled { throw ExitCode(130) }
+            if !undone.failures.isEmpty { throw ExitCode.failure }
+            return
+        }
+        guard !items.isEmpty else { throw fail("choose the folders or files to gather from") }
         var levels: Int?
         if let depth {
             guard let n = Int(depth), n >= 1 else { throw fail("--depth must be a whole number, 1 or more") }
@@ -119,5 +131,6 @@ func describe(_ error: RoundupError) -> String {
     case .stale(let path): "\(path) changed since the plan; stopped"
     case .notPutBack(let path): "another app swapped in a file that couldn't be put back; it is at \(path)"
     case .cancelled: "cancelled"
+    case .noJournal(let folder): "nothing to undo: no journal in \(folder)"
     }
 }

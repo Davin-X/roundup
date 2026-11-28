@@ -19,6 +19,8 @@ public enum RoundupError: Error, Equatable, Sendable {
     /// A swapped-in file could not be put back and stays at this path, in the journal.
     case notPutBack(String)
     case cancelled
+    /// No journal in this folder to undo.
+    case noJournal(String)
 }
 
 public enum Operation: String, Sendable {

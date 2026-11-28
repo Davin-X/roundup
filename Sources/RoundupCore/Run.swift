@@ -88,9 +88,10 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
 }
 
 /// A per-file error: the run reports it and goes on.
-private struct Failed: Error {
+struct Failed: Error {
     let reason: String
     init(_ code: Int32 = errno) { reason = String(cString: strerror(code)) }
+    init(reason: String) { self.reason = reason }
 }
 
 /// One row, worked through open folders: `folder` holds the source `name`, `dest` gets `target`.
@@ -123,7 +124,7 @@ private struct File {
     func copy() throws {
         let source = try openChecked(name)
         defer { close(source) }
-        let temp = try copyToTemp(source)
+        let temp = try copyToTemp(source, into: dest)
         let mark: off_t
         do { mark = try journal.record(row.source, row.target) } catch {
             unlinkat(dest, temp, 0)
@@ -160,7 +161,7 @@ private struct File {
         do { source = try openChecked(hidden) } catch { throw putBack(error) }
         defer { close(source) }
         let temp: String
-        do { temp = try copyToTemp(source) } catch { throw putBack(error) }
+        do { temp = try copyToTemp(source, into: dest) } catch { throw putBack(error) }
         do { try journal.record(hiddenPath, row.target) } catch {
             unlinkat(dest, temp, 0)
             throw putBack(error)
@@ -189,36 +190,36 @@ private struct File {
         }
         return fd
     }
+}
 
-    /// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
-    /// volume allows it, else a full copy. Leaves nothing behind if it fails.
-    private func copyToTemp(_ source: Int32) throws -> String {
-        while true {
-            let temp = tempName()
-            if fclonefileat(source, dest, temp, 0) == 0 { return temp }
+/// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
+/// volume allows it, else a full copy. Leaves nothing behind if it fails.
+func copyToTemp(_ source: Int32, into dest: Int32) throws -> String {
+    while true {
+        let temp = tempName()
+        if fclonefileat(source, dest, temp, 0) == 0 { return temp }
+        if errno == EEXIST { continue }
+        var st = stat()
+        fstat(source, &st)
+        if st.st_mode & S_IFMT == S_IFLNK {
+            var link = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+            let n = freadlink(source, &link, Int(PATH_MAX))
+            guard n >= 0 else { throw Failed() }
+            link[n] = 0
+            // shortcut: a link copied off APFS gets new dates, not the original's; keep them with utimensat if asked.
+            if symlinkat(link, dest, temp) == 0 { return temp }
             if errno == EEXIST { continue }
-            var st = stat()
-            fstat(source, &st)
-            if st.st_mode & S_IFMT == S_IFLNK {
-                var link = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-                let n = freadlink(source, &link, Int(PATH_MAX))
-                guard n >= 0 else { throw Failed() }
-                link[n] = 0
-                // shortcut: a link copied off APFS gets new dates, not the original's; keep them with utimensat if asked.
-                if symlinkat(link, dest, temp) == 0 { return temp }
-                if errno == EEXIST { continue }
-                throw Failed()
-            }
-            let out = openat(dest, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-            if out < 0 && errno == EEXIST { continue }
-            guard out >= 0 else { throw Failed() }
-            let copied = fcopyfile(source, out, nil, copyfile_flags_t(COPYFILE_ALL)) == 0
-            let code = errno
-            close(out)
-            if copied { return temp }
-            unlinkat(dest, temp, 0)
-            throw Failed(code)
+            throw Failed()
         }
+        let out = openat(dest, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        if out < 0 && errno == EEXIST { continue }
+        guard out >= 0 else { throw Failed() }
+        let copied = fcopyfile(source, out, nil, copyfile_flags_t(COPYFILE_ALL)) == 0
+        let code = errno
+        close(out)
+        if copied { return temp }
+        unlinkat(dest, temp, 0)
+        throw Failed(code)
     }
 }
 
