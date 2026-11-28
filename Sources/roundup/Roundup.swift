@@ -1,0 +1,92 @@
+import ArgumentParser
+import Foundation
+import RoundupCore
+
+@main
+struct Roundup: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Sort files from many folders.")
+
+    @Flag(help: "Copy instead of move. The sources are never changed.") var copy = false
+    @Option(help: "How deep to look: 1 is only the files directly inside each folder. Default: every level.") var depth: String?
+    @Option(help: "Types to take, separated by commas or spaces, such as \"jpg, *.PNG\". A lone . means no extension.") var ext: String?
+    @Option(help: "LIST=DIR: send these types to DIR. Repeat for more folders.") var route: [String] = []
+    @Option(help: "Rename template with {name}, {ext} and {n}.") var rename: String?
+    @Option(help: "Destination folder (with --route: for every type no route names).") var to: String?
+    @Flag(help: "Print the plan and change nothing.") var dryRun = false
+    @Flag(help: "List the types found, as count<TAB>type.") var types = false
+    @Argument(help: "Folders and files to gather from.") var items: [String]
+
+    func run() throws {
+        do {
+            try roundup()
+        } catch let error as RoundupError {
+            throw fail(describe(error))
+        }
+    }
+
+    func roundup() throws {
+        var levels: Int?
+        if let depth {
+            guard let n = Int(depth), n >= 1 else { throw fail("--depth must be a whole number, 1 or more") }
+            levels = n
+        }
+        let found = try scan(items, depth: levels)
+        if types {
+            for t in found.types { print("\(t.count)\t\(t.type)") }
+            return
+        }
+
+        if ext != nil && !route.isEmpty { throw fail("--route can't be used with --ext") }
+        let to = self.to.map(expand)
+        var routes: [String: String] = [:]
+        for r in route {
+            guard let eq = r.firstIndex(of: "=") else { throw fail("--route needs LIST=DIR: \(r)") }
+            let dir = expand(String(r[r.index(after: eq)...]))
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: dir, isDirectory: &isFolder), isFolder.boolValue else {
+                throw fail("no such folder: \(dir)")
+            }
+            for type in Set(try parseTypes(String(r[..<eq]))) {
+                if routes[type] != nil { throw fail("\(type) is in two routes") }
+                routes[type] = dir
+            }
+        }
+        var request = Request(copy ? .copy : .move, to: to, routes: routes, rename: rename)
+        if let ext {
+            guard let to else { throw fail("--ext needs --to") }
+            for type in try parseTypes(ext) { request.routes[type] = to }
+            request.to = nil
+        }
+        guard request.to != nil || !request.routes.isEmpty else { throw fail("choose a destination with --to or --route") }
+
+        let planned = try plan(found, request)
+        if planned.rows.isEmpty {
+            print("nothing to move")
+            return
+        }
+        // shortcut: only the dry run exists; the real run comes with Run.swift, journal and locks.
+        guard dryRun else { throw fail("only --dry-run is available so far") }
+        for row in planned.rows { print("\(row.source) → \(row.target)") }
+        print("plan: \(planned.fingerprint)")
+    }
+}
+
+/// `~` after `=` in `--route jpg=~/Pictures` is not expanded by every shell.
+func expand(_ path: String) -> String { (path as NSString).expandingTildeInPath }
+
+func fail(_ text: String) -> ExitCode {
+    FileHandle.standardError.write(Data("roundup: \(text)\n".utf8))
+    return .failure
+}
+
+func describe(_ error: RoundupError) -> String {
+    switch error {
+    case .badDepth: "--depth must be a whole number, 1 or more"
+    case .badTypes(let token): "not a file type: \(token)"
+    case .badTemplate(let template): "the template needs {name} or {n}, or every file gets the same name: \(template)"
+    case .badName(let source, let name): "bad name \"\(name)\" for \(source)"
+    case .destinationInsideSource(let path): "the destination is inside a selected folder: \(path)"
+    case .notAFolder(let path): "not a folder: \(path)"
+    case .notFound(let path): "can't read \(path)"
+    }
+}
