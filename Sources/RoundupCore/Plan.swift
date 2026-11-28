@@ -12,6 +12,13 @@ public enum RoundupError: Error, Equatable, Sendable {
     case notFound(String)
     case planChanged
     case lockTimeout
+    /// The journal at this path can't be created or written.
+    case journalFailed(String)
+    /// This source changed, or this target appeared, since the plan: the run stopped.
+    case stale(String)
+    /// A swapped-in file could not be put back and stays at this path, in the journal.
+    case notPutBack(String)
+    case cancelled
 }
 
 public enum Operation: String, Sendable {

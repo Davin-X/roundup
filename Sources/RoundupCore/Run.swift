@@ -1,0 +1,260 @@
+import Darwin
+import Foundation
+
+public struct Failure: Sendable, Equatable {
+    public let source: String
+    public let reason: String
+}
+
+/// What a run did. Once the journal exists, a run reports here rather than throwing.
+public struct Outcome: Sendable {
+    public let journal: String
+    /// Files moved, or copied.
+    public var done = 0
+    /// Of those, the ones whose name changed.
+    public var renamed = 0
+    public let skipped: Int
+    public var failures: [Failure] = []
+    /// Why the run stopped before the last row: `stale`, `notPutBack`, `journalFailed` or `cancelled`.
+    public var stopped: RoundupError?
+}
+
+/// Runs `plan`, which was made from `selection`, `depth` and `request`: locks the destinations,
+/// plans again and refuses with `planChanged` unless the fingerprint is the same, then moves or
+/// copies each row through the open folders, journaling each change before making it.
+/// After a move that went through, removes the folders it emptied unless `keep`.
+/// `progress` is called before each row.
+public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request, keep: Bool = false,
+                journals: String = journalFolder, progress: (Row) -> Void = { _ in }) throws -> Outcome {
+    let locks = try lock(plan.destinations)
+    defer { withExtendedLifetime(locks) {} }
+    let roots: [String]
+    let journal: Journal
+    do {
+        let found = try scan(selection, depth: depth)
+        let again = try RoundupCore.plan(found, request)
+        // A folder the lock just created was missing when the plan was made.
+        let asPlanned = again.destinations.map { locks.created.contains($0.path) ? Destination(path: $0.path, identity: nil) : $0 }
+        guard fingerprint(again.operation, asPlanned, again.rows) == plan.fingerprint,
+              again.destinations.allSatisfy({ $0.identity == folderIdentity(locks.folders[$0.path]!) })
+        else { throw RoundupError.planChanged }
+        roots = found.roots
+        journal = try Journal(plan.operation, in: journals)
+    } catch {
+        locks.removeCreated()
+        throw error
+    }
+
+    var outcome = Outcome(journal: journal.path, skipped: plan.skipped)
+    var emptied = Set<String>()
+    // Source folders are opened one at a time, as the run reaches them.
+    var folder: (path: String, fd: Int32)?
+    defer { if let folder, folder.fd >= 0 { close(folder.fd) } }
+    for row in plan.rows {
+        if Task.isCancelled {
+            outcome.stopped = .cancelled
+            break
+        }
+        progress(row)
+        let parent = (row.source as NSString).deletingLastPathComponent
+        let name = (row.source as NSString).lastPathComponent
+        let target = (row.target as NSString).lastPathComponent
+        if folder?.path != parent {
+            if let folder, folder.fd >= 0 { close(folder.fd) }
+            folder = (parent, open(parent, O_RDONLY | O_DIRECTORY))
+        }
+        let dest = locks.folders[row.destination]!
+        let file = File(row: row, journal: journal, folder: folder!.fd, name: name, dest: dest, target: target)
+        do {
+            guard file.folder >= 0 else { throw errno == ENOENT ? RoundupError.stale(row.source) : Failed() }
+            switch plan.operation {
+            case .copy: try file.copy()
+            case .move where row.identity.device == folderIdentity(dest)?.device: try file.move()
+            case .move: try file.moveAcross()
+            }
+            outcome.done += 1
+            if name != target { outcome.renamed += 1 }
+            emptied.insert(parent)
+        } catch let failed as Failed {
+            outcome.failures.append(Failure(source: row.source, reason: failed.reason))
+        } catch {
+            outcome.stopped = error as? RoundupError
+            break
+        }
+    }
+
+    if outcome.stopped == nil, plan.operation == .move, !keep { prune(emptied, below: roots) }
+    return outcome
+}
+
+/// A per-file error: the run reports it and goes on.
+private struct Failed: Error {
+    let reason: String
+    init(_ code: Int32 = errno) { reason = String(cString: strerror(code)) }
+}
+
+/// One row, worked through open folders: `folder` holds the source `name`, `dest` gets `target`.
+private struct File {
+    let row: Row
+    let journal: Journal
+    let folder: Int32
+    let name: String
+    let dest: Int32
+    let target: String
+
+    func move() throws {
+        guard identity(at: folder, name) == row.identity else { throw RoundupError.stale(row.source) }
+        let mark = try journal.record(row.source, row.target)
+        guard renameatx_np(folder, name, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            journal.cut(to: mark)
+            if code == EEXIST { throw RoundupError.stale(row.target) }
+            if code == ENOENT { throw RoundupError.stale(row.source) }
+            throw Failed(code)
+        }
+        // Swapped in the instant before the rename: not ours, so it goes back.
+        guard identity(at: dest, target) == row.identity else {
+            guard renameatx_np(dest, target, folder, name, UInt32(RENAME_EXCL)) == 0 else { throw RoundupError.notPutBack(row.target) }
+            journal.cut(to: mark)
+            throw RoundupError.stale(row.source)
+        }
+    }
+
+    func copy() throws {
+        let source = try openChecked(name)
+        defer { close(source) }
+        let temp = try copyToTemp(source)
+        let mark: off_t
+        do { mark = try journal.record(row.source, row.target) } catch {
+            unlinkat(dest, temp, 0)
+            throw error
+        }
+        guard renameatx_np(dest, temp, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            unlinkat(dest, temp, 0)
+            journal.cut(to: mark)
+            throw code == EEXIST ? RoundupError.stale(row.target) : Failed(code)
+        }
+    }
+
+    /// The spec's cross-volume move: rename to a hidden name in the source's folder, check it, copy
+    /// it, and remove it only once the copy is in place.
+    func moveAcross() throws {
+        guard identity(at: folder, name) == row.identity else { throw RoundupError.stale(row.source) }
+        var hidden = tempName()
+        while identity(at: folder, hidden) != nil { hidden = tempName() }
+        let hiddenPath = (row.source as NSString).deletingLastPathComponent + "/" + hidden
+        let mark = try journal.record(row.source, hiddenPath)
+        guard renameatx_np(folder, name, folder, hidden, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            journal.cut(to: mark)
+            throw code == ENOENT ? RoundupError.stale(row.source) : Failed(code)
+        }
+        func putBack(_ error: Error) -> Error {
+            guard renameatx_np(folder, hidden, folder, name, UInt32(RENAME_EXCL)) == 0 else { return RoundupError.notPutBack(hiddenPath) }
+            journal.cut(to: mark)
+            return error
+        }
+
+        let source: Int32
+        do { source = try openChecked(hidden) } catch { throw putBack(error) }
+        defer { close(source) }
+        let temp: String
+        do { temp = try copyToTemp(source) } catch { throw putBack(error) }
+        do { try journal.record(hiddenPath, row.target) } catch {
+            unlinkat(dest, temp, 0)
+            throw putBack(error)
+        }
+        guard renameatx_np(dest, temp, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            unlinkat(dest, temp, 0)
+            throw putBack(code == EEXIST ? RoundupError.stale(row.target) : Failed(code))
+        }
+        // Only the file that was checked and copied is removed.
+        var st = stat()
+        fstat(source, &st)
+        if identity(at: folder, hidden) == identity(st) { unlinkat(folder, hidden, 0) }
+    }
+
+    /// Opens `name` in the source folder once, without following a symlink, and checks it is the planned file.
+    private func openChecked(_ name: String) throws -> Int32 {
+        // O_SYMLINK opens a symlink itself, so it is copied as a link; any other file opens as usual.
+        let fd = openat(folder, name, O_RDONLY | O_SYMLINK)
+        guard fd >= 0 else { throw errno == ENOENT ? RoundupError.stale(row.source) : Failed() }
+        var st = stat()
+        fstat(fd, &st)
+        guard identity(st) == row.identity else {
+            close(fd)
+            throw RoundupError.stale(row.source)
+        }
+        return fd
+    }
+
+    /// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
+    /// volume allows it, else a full copy. Leaves nothing behind if it fails.
+    private func copyToTemp(_ source: Int32) throws -> String {
+        while true {
+            let temp = tempName()
+            if fclonefileat(source, dest, temp, 0) == 0 { return temp }
+            if errno == EEXIST { continue }
+            var st = stat()
+            fstat(source, &st)
+            if st.st_mode & S_IFMT == S_IFLNK {
+                var link = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+                let n = freadlink(source, &link, Int(PATH_MAX))
+                guard n >= 0 else { throw Failed() }
+                link[n] = 0
+                // shortcut: a link copied off APFS gets new dates, not the original's; keep them with utimensat if asked.
+                if symlinkat(link, dest, temp) == 0 { return temp }
+                if errno == EEXIST { continue }
+                throw Failed()
+            }
+            let out = openat(dest, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            if out < 0 && errno == EEXIST { continue }
+            guard out >= 0 else { throw Failed() }
+            let copied = fcopyfile(source, out, nil, copyfile_flags_t(COPYFILE_ALL)) == 0
+            let code = errno
+            close(out)
+            if copied { return temp }
+            unlinkat(dest, temp, 0)
+            throw Failed(code)
+        }
+    }
+}
+
+private func tempName() -> String {
+    ".roundup-" + String((0..<6).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
+}
+
+private func identity(_ st: stat) -> SourceIdentity {
+    SourceIdentity(device: st.st_dev, file: st.st_ino, size: st.st_size,
+                   mtimeSeconds: st.st_mtimespec.tv_sec, mtimeNanoseconds: st.st_mtimespec.tv_nsec)
+}
+
+/// The identity of `name` in an open folder, from `lstat`; nil if it is not there.
+private func identity(at folder: Int32, _ name: String) -> SourceIdentity? {
+    var st = stat()
+    return fstatat(folder, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ? identity(st) : nil
+}
+
+private func folderIdentity(_ fd: Int32?) -> FolderIdentity? {
+    var st = stat()
+    guard let fd, fstat(fd, &st) == 0 else { return nil }
+    return FolderIdentity(device: st.st_dev, file: st.st_ino)
+}
+
+/// For each folder a file was moved out of, up to (not including) its selected root: if nothing
+/// but a `.DS_Store` is left, delete that, then remove the folder.
+private func prune(_ folders: Set<String>, below roots: [String]) {
+    for start in folders {
+        guard let root = roots.filter({ start.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) else { continue }
+        var folder = start
+        while folder.hasPrefix(root + "/") {
+            guard let left = try? FileManager.default.contentsOfDirectory(atPath: folder),
+                  left.isEmpty || left == [".DS_Store"] else { break }
+            if !left.isEmpty { unlink(folder + "/.DS_Store") }
+            guard rmdir(folder) == 0 else { break }
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+    }
+}

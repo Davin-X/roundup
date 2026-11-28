@@ -1,0 +1,73 @@
+/// The undo journal: one file per run, in `~/Library/Application Support/Roundup/`, named
+/// `yyyyMMdd-HHmmss-<pid>.journal` so the latest sorts last.
+///
+/// Format: a sequence of fields, each a byte string ended by one NUL byte (a path can hold any
+/// byte but NUL, newlines included).
+/// - The first field is `move` or `copy`.
+/// - Then pairs: a source path, then a target path. Each pair is written before its change is made.
+///   Undo puts each pair's target back at its source, last pair first.
+/// - A cross-volume move writes two pairs for one file: `source → .roundup-XXXXXX` (a hidden name in
+///   the source's own folder, written before that rename), then `.roundup-XXXXXX → target`
+///   (written before the copy lands at the target). Undoing both in reverse order restores it.
+/// - A pair whose change did not happen is cut off the end again, so the journal holds only
+///   planned files that were acted on. If that cut fails, undo finds the target missing and reports it.
+/// - Reading a journal cut short by a crash: drop a last field with no NUL, and a source with no target.
+import Darwin
+import Foundation
+
+/// Journals live here.
+public let journalFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("Roundup").path
+
+final class Journal {
+    let path: String
+    private let fd: Int32
+
+    /// Creates the journal and writes its first record, or throws `journalFailed`.
+    init(_ operation: Operation, in folder: String) throws {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmmss"
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        path = "\(folder)/\(stamp.string(from: Date()))-\(getpid()).journal"
+        do { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) } catch {
+            throw RoundupError.journalFailed(path)
+        }
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw RoundupError.journalFailed(path) }
+        do { try write([operation == .move ? "move" : "copy"]) } catch {
+            close(fd)
+            unlink(path)
+            throw error
+        }
+    }
+
+    deinit {
+        fsync(fd)
+        close(fd)
+    }
+
+    /// Appends a source/target pair and returns the journal's length before it, for `cut(to:)`.
+    // shortcut: write(2) survives a process crash but not a power loss (no fsync per pair); add F_FULLFSYNC if that matters.
+    @discardableResult func record(_ source: String, _ target: String) throws -> off_t {
+        let before = lseek(fd, 0, SEEK_END)
+        try write([source, target])
+        return before
+    }
+
+    /// Removes the pairs written since `length`, for a change that was not made after all.
+    func cut(to length: off_t) {
+        ftruncate(fd, length)
+    }
+
+    private func write(_ fields: [String]) throws {
+        var bytes: [UInt8] = []
+        for field in fields { bytes += field.utf8 + [0] }
+        var done = 0
+        while done < bytes.count {
+            let n = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + done, bytes.count - done) }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw RoundupError.journalFailed(path) }
+            done += n
+        }
+    }
+}

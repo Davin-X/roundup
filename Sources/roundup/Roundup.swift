@@ -3,7 +3,7 @@ import Foundation
 import RoundupCore
 
 @main
-struct Roundup: ParsableCommand {
+struct Roundup: AsyncParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Sort files from many folders.")
 
     @Flag(help: "Copy instead of move. The sources are never changed.") var copy = false
@@ -14,13 +14,24 @@ struct Roundup: ParsableCommand {
     @Option(help: "Destination folder (with --route: for every type no route names).") var to: String?
     @Flag(help: "Print the plan and change nothing.") var dryRun = false
     @Flag(help: "List the types found, as count<TAB>type.") var types = false
+    @Option(name: .customLong("plan"), help: "The plan code a dry run printed: refuse if the files changed since.") var expected: String?
+    @Flag(help: "Keep the folders a move empties.") var keep = false
     @Argument(help: "Folders and files to gather from.") var items: [String]
 
-    func run() throws {
+    func run() async throws {
+        let command = self
+        let task = Task.detached { try command.roundup() }
+        // Ctrl-C cancels: the run finishes the current file, and the journal keeps what is done.
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT)
+        interrupt.setEventHandler { task.cancel() }
+        interrupt.resume()
         do {
-            try roundup()
+            try await task.value
         } catch let error as RoundupError {
             throw fail(describe(error))
+        } catch is CancellationError {
+            throw ExitCode(130)
         }
     }
 
@@ -59,15 +70,25 @@ struct Roundup: ParsableCommand {
         }
         guard request.to != nil || !request.routes.isEmpty else { throw fail("choose a destination with --to or --route") }
 
-        let planned = try plan(found, request)
+        let planned = try RoundupCore.plan(found, request)
         if planned.rows.isEmpty {
             print("nothing to move")
             return
         }
-        // shortcut: only the dry run exists; the real run comes with Run.swift, journal and locks.
-        guard dryRun else { throw fail("only --dry-run is available so far") }
-        for row in planned.rows { print("\(row.source) → \(row.target)") }
-        print("plan: \(planned.fingerprint)")
+        if dryRun {
+            for row in planned.rows { print("\(row.source) → \(row.target)") }
+            print("plan: \(planned.fingerprint)")
+            return
+        }
+        if let expected, expected != planned.fingerprint { throw RoundupError.planChanged }
+
+        let outcome = try RoundupCore.run(planned, selection: items, depth: levels, request: request, keep: keep)
+        for failure in outcome.failures { warn("\(failure.source): \(failure.reason)") }
+        if let stopped = outcome.stopped, stopped != .cancelled { warn(describe(stopped)) }
+        print("journal: \(outcome.journal)")
+        print("\(copy ? "copied" : "moved") \(outcome.done) · renamed \(outcome.renamed) · skipped \(outcome.skipped) · failed \(outcome.failures.count)")
+        if outcome.stopped == .cancelled { throw ExitCode(130) }
+        if outcome.stopped != nil || !outcome.failures.isEmpty { throw ExitCode.failure }
     }
 }
 
@@ -75,8 +96,12 @@ struct Roundup: ParsableCommand {
 func expand(_ path: String) -> String { (path as NSString).expandingTildeInPath }
 
 func fail(_ text: String) -> ExitCode {
-    FileHandle.standardError.write(Data("roundup: \(text)\n".utf8))
+    warn(text)
     return .failure
+}
+
+func warn(_ text: String) {
+    FileHandle.standardError.write(Data("roundup: \(text)\n".utf8))
 }
 
 func describe(_ error: RoundupError) -> String {
@@ -90,5 +115,9 @@ func describe(_ error: RoundupError) -> String {
     case .notFound(let path): "can't read \(path)"
     case .planChanged: "plan changed"
     case .lockTimeout: "another Roundup run is using a destination folder; try again when it ends"
+    case .journalFailed(let path): "can't write the undo journal \(path); nothing was changed"
+    case .stale(let path): "\(path) changed since the plan; stopped"
+    case .notPutBack(let path): "another app swapped in a file that couldn't be put back; it is at \(path)"
+    case .cancelled: "cancelled"
     }
 }

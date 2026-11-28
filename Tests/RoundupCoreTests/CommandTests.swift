@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import RoundupCore
 
 func roundup(_ args: String...) throws -> (status: Int32, out: String, err: String) { try roundup(args) }
 
@@ -36,7 +37,6 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
         ["--route", "jpg=\(pictures)", "--route", "jpg,png=\(t.path)", "--dry-run", src],
         ["--route", "jpg=\(t.path)/missing", "--dry-run", src],
         ["--route", "jpg=\(t.folder("src/sub"))", "--dry-run", src],
-        ["--to", pictures, src], // the real run is not built yet
     ] {
         let r = try roundup(args)
         #expect(r.status == 1, "\(args)")
@@ -47,9 +47,30 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
     #expect(t.listing() == ["Pictures", "src", "src/a.jpg", "src/sub"])
 }
 
-/// Runs the built `roundup` binary, which sits next to the test bundle.
-func roundup(_ args: [String]) throws -> (status: Int32, out: String, err: String) {
+@Test func commandRun() throws {
+    let t = Temp(), home = Temp()
+    t.file("src/sub/a.jpg"); t.file("src/b.png")
+    let args = ["--to", t.path + "/dest", t.path + "/src"]
+    let code = String(try roundup(args + ["--dry-run"]).out.suffix(17).prefix(16))
+
+    let before = t.listing()
+    let refused = try roundup(args + ["--plan", "0000000000000000"], home: home.path)
+    #expect(refused.status == 1 && refused.err == "roundup: plan changed\n")
+    #expect(t.listing() == before)
+
+    let r = try roundup(args + ["--plan", code], home: home.path)
+    #expect(r.status == 0, "\(r.err)")
+    let journal = r.out.split(separator: "\n")[0].dropFirst("journal: ".count)
+    #expect(realPath(String(journal))?.hasPrefix(home.path + "/Library/Application Support/Roundup/") == true)
+    #expect(r.out.hasSuffix("\nmoved 2 · renamed 0 · skipped 0 · failed 0\n"))
+    #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.png", "src"])
+}
+
+/// Runs the built `roundup` binary, which sits next to the test bundle. `home` keeps its journals and locks
+/// out of the user's own Application Support.
+func roundup(_ args: [String], home: String? = nil) throws -> (status: Int32, out: String, err: String) {
     let process = Process()
+    if let home { process.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": home]) { $1 } }
     process.executableURL = Bundle(for: Temp.self).bundleURL.deletingLastPathComponent().appendingPathComponent("roundup")
     process.arguments = args
     let out = Pipe(), err = Pipe()
