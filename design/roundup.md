@@ -25,7 +25,7 @@ needs (planner, lock, undo journal, window) is specified here.
 
 Any Mac user whose files are spread across Downloads, the Desktop, camera
 imports and project folders, and who wants them in one place without learning a
-tool. So the window speaks plain words. It says Photos, not `heic`. It says
+tool. So the window speaks plain words. It says Images, not `heic`. It says
 "Every folder inside", not depth. Renaming means typing a name, not writing a
 template. The exact extensions and tokens are still there for those who look for
 them, one click away.
@@ -78,7 +78,7 @@ The Roundup window reads top to bottom as from → what → to:
    + 2 folders down, Every folder inside (the default). These map to
    `--depth 1`, `2`, `3` and no `--depth`.
 3. **What to take**: one checkbox per group that is present, with its count
-   (`Photos 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
+   (`Images 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
    mixed when only some of its types are ticked. A disclosure, **Choose exact
    file types**, opens the per-type checkboxes, largest first (`JPG 412`,
    `HEIC 380`, `No extension 2`), with **All** and **None** buttons. A total
@@ -499,7 +499,7 @@ Before release, check by hand in Finder:
 - Cancel during a large copy leaves no temporary file.
 - Copy within the home volume is instant and free space barely changes; copy to
   an HFS+ or exFAT drive falls back to a full copy and still works.
-- Ticking Photos only, with `.xmp` files present, shows the sidecar warning.
+- Ticking Images only, with `.xmp` files present, shows the sidecar warning.
 - A plain New name gives `Name-001…`; text with `{` is used as a template.
 - Ask two people who don't use Terminal, without help, to gather their files.
   Note every place they hesitate.
@@ -514,8 +514,8 @@ Before release, check by hand in Finder:
   already can).
   This is the most likely next request.
 - Keeping RAW sidecars together. A `.xmp` file lands under Other / unknown, so a
-  user who ticks only Photos leaves their Lightroom edits behind. Until
-  this is built, the window shows "Tick Other too to keep .xmp edit files with
+  user who ticks only Images leaves their Lightroom edits behind. Until
+  this is built, the window should show (not yet done) "Tick Other too to keep .xmp edit files with
   their photos" when a selection holds both.
 - A separate preview table, reordering files, editing the destination path as
   text, drag-and-drop.
