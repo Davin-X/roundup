@@ -7,7 +7,6 @@ public enum RoundupError: Error, Equatable, Sendable {
     case badTypes(String)
     case badTemplate(String)
     case badName(source: String, name: String)
-    case destinationInsideSource(String)
     case notAFolder(String)
     case notFound(String)
     case planChanged
@@ -100,13 +99,6 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
             guard st.st_mode & S_IFMT == S_IFDIR else { throw RoundupError.notAFolder(requested) }
             identities[path] = FolderIdentity(device: st.st_dev, file: st.st_ino)
         }
-        var ancestor = path
-        while ancestor != "/" {
-            ancestor = (ancestor as NSString).deletingLastPathComponent
-            if let id = statFolder(ancestor), rootFolders.contains(id) {
-                throw RoundupError.destinationInsideSource(requested)
-            }
-        }
     }
     let destinationFolders = Set(identities.values)
     let skippedRoots = Set(scan.roots.filter { lstatFolder($0).map(destinationFolders.contains) ?? false })
@@ -115,12 +107,28 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     var skipped = 0
     var inCloud = 0
     var parentFolders: [String: FolderIdentity?] = [:]
+    // A destination can sit inside a selected folder (sorting a folder into its own subfolders).
+    // Files already anywhere below such a destination stay put, so a second run changes nothing.
+    // Per folder: 0 = no selected folder above, 1 = a selected folder above, 2 = a destination between it and that folder.
+    var reach: [String: Int] = [:]
+    func below(_ folder: String) -> Int {
+        if let known = reach[folder] { return known }
+        let id = statFolder(folder)
+        var r = 0
+        if let id, folder != "/" {
+            if rootFolders.contains(id) { r = 1 }
+            else { let up = below((folder as NSString).deletingLastPathComponent); r = up == 0 ? 0 : destinationFolders.contains(id) ? 2 : up }
+        }
+        reach[folder] = r
+        return r
+    }
     for item in scan.items {
         try Task.checkCancellation()
         guard let requested = request.routes[item.type] ?? request.to, let destination = canonicalOf[requested] else { continue }
         let parent = (item.path as NSString).deletingLastPathComponent
         if parentFolders[parent] == nil { parentFolders[parent] = statFolder(parent) }
-        if item.roots.allSatisfy(skippedRoots.contains) || (identities[destination] != nil && parentFolders[parent]! == identities[destination]) {
+        if item.roots.allSatisfy(skippedRoots.contains) || (identities[destination] != nil && parentFolders[parent]! == identities[destination])
+            || below(parent) == 2 {
             skipped += 1
             continue
         }

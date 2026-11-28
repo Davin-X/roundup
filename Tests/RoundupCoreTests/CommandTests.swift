@@ -36,7 +36,6 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
         ["--ext", "jpg", "--route", "png=\(pictures)", "--dry-run", src],
         ["--route", "jpg=\(pictures)", "--route", "jpg,png=\(t.path)", "--dry-run", src],
         ["--route", "jpg=\(t.path)/missing", "--dry-run", src],
-        ["--route", "jpg=\(t.folder("src/sub"))", "--dry-run", src],
     ] {
         let r = try roundup(args)
         #expect(r.status == 1, "\(args)")
@@ -44,6 +43,7 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
     }
     #expect(try roundup("--ext", "mov", "--to", pictures, src).out == "nothing to move\n")
     #expect(try roundup("--route", "jpg=\(src)", "--dry-run", src).out == "nothing to move\n") // a selected destination is skipped
+    #expect(try roundup("--route", "jpg=\(t.folder("src/sub"))", "--dry-run", src).status == 0) // a destination inside a source is fine
     #expect(t.listing() == ["Pictures", "src", "src/a.jpg", "src/sub"])
 }
 

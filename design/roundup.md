@@ -59,8 +59,9 @@ them, one click away.
   order.
 - Skip `.DS_Store`. Include every other hidden file.
 - Skip the destination folder if it is selected. Also skip
-  any selected file that already sits directly in the destination. Refuse a
-  destination inside a selected folder.
+  any selected file that already sits directly in the destination. A
+  destination may sit inside a selected folder, to sort a folder into its own
+  subfolders; files already anywhere below it are left alone.
 
 ## Finder flow
 
@@ -128,7 +129,6 @@ expected next step.
 | Finished | 15 files moved (one line per destination, folders tidied) | **Done**, Show in Finder, Undo |
 | Plan check failed | Your files changed since this plan | **Show New Plan**, Cancel |
 | Some failed | 13 moved, 2 couldn't be (each file with its reason) | **Done**, Show in Finder, Undo |
-| Destination inside a source | Choose a different folder | **Choose…**, Cancel |
 | Undo of a copy | Remove the 15 copies? They go to the Trash | **Move Copies to Trash**, Cancel |
 | Window closed during a run | Notification: 15 files moved to Pictures… | Show, Undo |
 
@@ -371,7 +371,7 @@ The CLI has no groups. The window expands them into `--ext`.
 same syntax as `--ext`) go to `DIR`. With routes, `--to` is optional and takes
 every type no route names. Without it, those files are not taken. These are
 errors: `--route` together with `--ext`, a type in two routes, a missing or
-non-folder `DIR`, and any `DIR` inside a selected folder. The window sends one
+non-folder `DIR`. The window sends one
 `--route` per group with a folder.
 
 ```sh
@@ -425,7 +425,7 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 | Case | Exit |
 | --- | --- |
 | Success, or nothing matched | 0 |
-| Bad filter, bad depth, bad template, destination inside a source, lock timeout, journal failure | 1, nothing changed |
+| Bad filter, bad depth, bad template, lock timeout, journal failure | 1, nothing changed |
 | Plan changed, or a target appeared during the run | 1, completed work undoable |
 | Some per-file failures | 1, completed work undoable |
 | Cancelled | 130 |
@@ -469,11 +469,10 @@ The command's flags get a few end-to-end tests of their own.
 12. Cleanup: folders a move emptied are removed; an already-empty folder
     survives; `--keep` and Copy keep everything.
 13. Journal failure (read-only journal folder) changes nothing.
-14. A destination inside a source is refused; a selected destination folder,
-    and a file already in it, are skipped.
+14. A destination inside a source takes the rest and skips what is below it; a
+    selected destination folder, and a file already in it, are skipped.
 15. `--route`: jpg and mp4 land in two folders, each numbered from 1; a type
-    in two routes, `--route` with `--ext`, and a route inside a source are
-    refused; unrouted types go to `--to` or are left alone; one `--undo`
+    in two routes and `--route` with `--ext` are refused; unrouted types go to `--to` or are left alone; one `--undo`
     reverses both folders.
 16. Locks: a second run reaching the same destination through a symlink, a
     `..` path or a different letter case waits for the first; a refused run

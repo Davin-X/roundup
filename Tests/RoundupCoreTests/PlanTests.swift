@@ -207,15 +207,22 @@ func sources(_ plan: Plan, in t: Temp) -> [String] { plan.rows.map { String($0.s
 }
 
 // 14
-@Test func destinationInsideSourceIsRefused() throws {
+@Test func destinationInsideSourceTakesTheRestAndSkipsWhatIsBelowIt() throws {
     let t = Temp()
-    t.file("src/a.jpg")
+    let a = t.file("src/a.mp4")
+    t.file("src/Videos/b.mp4"); t.file("src/Videos/old/c.mp4")
     let s = try scan([t.path + "/src"])
-    #expect(throws: RoundupError.destinationInsideSource(t.path + "/src/new/out")) { try plan(s, Request(.move, to: t.path + "/src/new/out")) }
-    t.folder("src/sub")
-    _ = t.link("alias", to: t.path + "/src/sub")
-    #expect(throws: RoundupError.destinationInsideSource(t.path + "/alias")) { try plan(s, Request(.move, to: t.path + "/alias")) }
-    #expect(throws: RoundupError.notAFolder(t.path + "/src/a.jpg")) { try plan(s, Request(.move, to: t.path + "/src/a.jpg")) }
+    let p = try plan(s, Request(.move, to: t.path + "/src/Videos"))
+    #expect(p.rows.map(\.source) == [a])
+    #expect(p.skipped == 2)
+    // Through a symlink to it, too.
+    _ = t.link("alias", to: t.path + "/src/Videos")
+    #expect(try plan(s, Request(.move, to: t.path + "/alias")).rows.map(\.source) == [a])
+    // A destination that doesn't exist yet has nothing below it.
+    #expect(try plan(s, Request(.move, to: t.path + "/src/new/out")).rows.count == 3)
+    // A destination above the selected folder takes everything, as before.
+    #expect(try plan(s, Request(.move, to: t.path)).rows.count == 3)
+    #expect(throws: RoundupError.notAFolder(t.path + "/src/a.mp4")) { try plan(s, Request(.move, to: t.path + "/src/a.mp4")) }
 }
 
 @Test func selectedDestinationAndItsFilesAreSkipped() throws {
@@ -240,9 +247,8 @@ func sources(_ plan: Plan, in t: Temp) -> [String] { plan.rows.map { String($0.s
     #expect(p.rows.map(\.target) == [movies + "/1.mp4", pictures + "/1.jpg", pictures + "/2.jpg"])
     let withTo = try plan(s, Request(.move, to: t.path + "/rest", routes: ["jpg": pictures, "mp4": movies]))
     #expect(withTo.rows.last?.target == t.path + "/rest/d.txt")
-    #expect(throws: RoundupError.destinationInsideSource(t.path + "/src/x")) {
-        try plan(s, Request(.move, routes: ["jpg": pictures, "mp4": t.path + "/src/x"]))
-    }
+    let inside = try plan(s, Request(.move, routes: ["jpg": pictures, "mp4": t.path + "/src/x"]))
+    #expect(inside.rows.map(\.target).contains(t.path + "/src/x/b.mp4"))
 }
 
 @Test func kinds() {

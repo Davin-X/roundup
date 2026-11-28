@@ -124,7 +124,6 @@ func describe(_ error: RoundupError) -> String {
     case .badTypes(let token): "not a file type: \(token)"
     case .badTemplate(let template): "the template needs {name} or {n}, or every file gets the same name: \(template)"
     case .badName(let source, let name): "bad name \"\(name)\" for \(source)"
-    case .destinationInsideSource(let path): "the destination is inside a selected folder: \(path)"
     case .notAFolder(let path): "not a folder: \(path)"
     case .notFound(let path): "can't read \(path)"
     case .planChanged: "plan changed"
