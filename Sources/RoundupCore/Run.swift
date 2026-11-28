@@ -87,6 +87,11 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
     return outcome
 }
 
+/// Test-only: called with the row's source in the instant between the last check and the change it guards
+/// (before a move's rename, after a copy opens its source, before a cross-volume move removes its hidden original),
+/// so race tests can swap a path there; a task-local, so tests running in parallel never see each other's.
+enum Race { @TaskLocal static var hook: (@Sendable (String) -> Void)? }
+
 /// A per-file error: the run reports it and goes on.
 struct Failed: Error {
     let reason: String
@@ -106,6 +111,7 @@ private struct File {
     func move() throws {
         guard identity(at: folder, name) == row.identity else { throw RoundupError.stale(row.source) }
         let mark = try journal.record(row.source, row.target)
+        Race.hook?(row.source)
         guard renameatx_np(folder, name, dest, target, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             journal.cut(to: mark)
@@ -124,6 +130,7 @@ private struct File {
     func copy() throws {
         let source = try openChecked(name)
         defer { close(source) }
+        Race.hook?(row.source)
         let temp = try copyToTemp(source, into: dest)
         let mark: off_t
         do { mark = try journal.record(row.source, row.target) } catch {
@@ -174,6 +181,7 @@ private struct File {
         // Only the file that was checked and copied is removed.
         var st = stat()
         fstat(source, &st)
+        Race.hook?(row.source)
         if identity(at: folder, hidden) == identity(st) { unlinkat(folder, hidden, 0) }
     }
 

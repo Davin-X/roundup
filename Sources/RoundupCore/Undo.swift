@@ -109,9 +109,8 @@ private func moveBack(_ target: String, to source: String, hiddenHalf: Bool) thr
     }
     guard exists(target) else { throw Gone() }
     let parent = (source as NSString).deletingLastPathComponent
-    do { try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true) } catch {
-        throw Failed(reason: "can't recreate \(parent)")
-    }
+    // mkdir, not FileManager, which would store an accented name decomposed and so not as it was.
+    do { _ = try makeFolders(parent) } catch { throw Failed(reason: "can't recreate \(parent)") }
     if renamex_np(target, source, UInt32(RENAME_EXCL)) == 0 { return }
     guard errno == EXDEV else { throw errno == EEXIST ? Failed(reason: "the original path is taken; it stays at \(target)") : Failed() }
 

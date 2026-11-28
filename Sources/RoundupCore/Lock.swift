@@ -80,7 +80,7 @@ public func lock(_ destinations: [Destination], timeout: Double = 30) throws -> 
 }
 
 /// Makes `path` and any missing parents; returns the ones made, deepest first.
-private func makeFolders(_ path: String) throws -> [String] {
+func makeFolders(_ path: String) throws -> [String] {
     var missing: [String] = []
     var folder = path
     while !FileManager.default.fileExists(atPath: folder) {
