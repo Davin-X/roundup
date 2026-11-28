@@ -11,7 +11,7 @@ an app moving people's files cannot accept:
 
 | Problem with shell | What Swift on macOS gives instead |
 | --- | --- |
-| `mv -n` checks and then renames, so another app can slip in a file between the two | `renamex_np(…, RENAME_EXCL)`: the move fails if the name is taken, in one step |
+| `mv -n` checks and then renames, so another app can slip in a file between the two | `renameatx_np(…, RENAME_EXCL)` on open folder handles: fails if the name is taken, in one step, and a folder swapped at the same path can't redirect it |
 | One `mv`/`cp` process per file; 10,000 files is 10,000 processes | In-process calls, no process per file |
 | File names with newlines, quotes or leading dashes need care everywhere | Paths are `URL`s, never parsed as text |
 | A `mkdir` lock stays behind after a crash | `flock` on a lock file is released by the system when the process dies |
@@ -33,7 +33,7 @@ roundup/
 │   │   ├── Kinds.swift          the groups (Photos, Videos, …, Archives & installers)
 │   │   ├── Plan.swift           selection + options → ordered rows + fingerprint
 │   │   ├── Rename.swift         plain names and {name}/{ext}/{n} templates
-│   │   ├── Run.swift            move/copy with RENAME_EXCL, clone, temp files, cancel
+│   │   ├── Run.swift            move/copy via held folder handles, RENAME_EXCL, fcopyfile, cancel
 │   │   ├── Journal.swift        write-ahead undo record, fsync per entry
 │   │   ├── Undo.swift           move back, or copies to Trash
 │   │   └── Lock.swift           flock per destination folder identity, sorted order

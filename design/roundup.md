@@ -145,24 +145,57 @@ plan: 3f9a1c0e7b2d4a65
 ```
 
 The value is the first 16 hex characters of a SHA-256 over the operation (`M`
-or `C`), every destination (sorted), and, in plan order, every source path,
-the source's **identity** (device, file number, size, modification time, from
-`lstat`) and its target path. Including identity means a file replaced by a
-different file at the same path changes the fingerprint. The app keeps the
-`Plan` it shows and passes its fingerprint to the run; on the command line the
-dry run prints it and the real run takes it as `--plan 3f9a…`. Under the destination lock, the real run plans again, hashes,
-and refuses with `plan changed` (exit 1, nothing touched) if the values
-differ. The window then shows the new plan with "Your files changed since this
+or `C`); every destination (sorted) with its **identity** (device and file
+number), or `missing` if it does not exist yet; and, in plan order, every
+source path, the source's identity (device, file number, size, modification
+time, from `lstat`) and its target path. Including identities means a file or
+destination folder replaced by a different one at the same path changes the
+fingerprint. The app keeps the `Plan` it shows and passes its fingerprint to
+the run; on the command line the dry run prints it and the real run takes it
+as `--plan 3f9a…`. Under the destination lock, the real run plans again,
+hashes, and refuses with `plan changed` (exit 1, nothing touched) if the
+values differ. A destination this run created just before locking counts as
+`missing` in that second plan. The window then shows the new plan with "Your files changed since this
 plan", and the user runs again after a look. That covers a file that was
-added, removed, renamed or replaced, and a destination name that became
-occupied. On the CLI, `--plan` is optional.
+added, removed, renamed or replaced, a destination folder that was replaced,
+and a destination name that became occupied. On the CLI, `--plan` is optional.
 
-Every write is an exclusive rename (`renamex_np` with `RENAME_EXCL`): it
-fails, in one step, if the target name exists, so not even another app can be
-overwritten. The lock keeps other Roundup runs out. Just before each write,
-the source's identity is read again; if it no longer matches the plan (the file
-was swapped after the final check), or the write is refused because its target
-has appeared, the run **stops** as stale. Completed work stays in the journal and
+**Folders are held, not looked up again.** When the run starts it opens every
+destination folder and every source folder, checks each one's identity against
+the plan, and from then on works through those open handles
+(`renameatx_np(srcdir, name, destdir, target, RENAME_EXCL)`). If someone
+replaces a folder at the same path mid-run, files still go to, and come from,
+the folder that was checked.
+
+Every write is an exclusive rename: it fails, in one step, if the target name
+exists, so not even another app can be overwritten. The lock keeps other
+Roundup runs out.
+
+**Files: what is and isn't guaranteed.** macOS has no "rename only if this is
+still the same file", so a file can be swapped by another app in the instant
+between Roundup's last check and its rename. Roundup closes or catches every
+case:
+
+- **Copy** opens the source once (`O_NOFOLLOW`), checks the open file's
+  identity, and copies from that open file (`fcopyfile`). What is copied is
+  exactly what was checked. No race.
+- **Move** checks the source, renames it, then checks the moved file's identity
+  at its new name. If it is not the planned file, Roundup renames it back to
+  where it came from and stops the run as stale. The other app's file is never
+  left in the destination.
+- **Move across volumes** first renames the source to a hidden temporary name
+  in its own folder, checks that, copies from it, and removes it only once the
+  copy is in place. A swapped file is renamed back, never removed. The
+  temporary name is journaled before the rename, so a crash leaves it undoable.
+- If a file can't be put back (its old name was taken in the meantime), it
+  stays where it is, is recorded in the journal, and is named in the error.
+
+So the promise is: **Roundup only acts on the files its plan showed you. If
+another app swaps a file at the very moment it is moved, Roundup notices,
+puts it back and stops.**
+
+If a source no longer matches the plan, or a write is refused because its
+target has appeared, the run **stops** as stale. Completed work stays in the journal and
 can be undone, and the exit status is 1. Other per-file errors, such as a
 permission problem, are reported and the run continues.
 
@@ -357,9 +390,10 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 
 ## Locking, cancel and cleanup
 
-- Create any missing destination folder first, then lock each destination
-  with `flock` on a lock file in Application Support, named by the folder's
-  **identity** (device and file number), not its path. A symlink, `..` or a
+- Create any missing destination folder first, open it, then lock each
+  destination with `flock` on a lock file in Application Support, named by
+  the open folder's **identity** (device and file number), not its path. The
+  identity is checked against the plan before the lock is used. A symlink, `..` or a
   different letter case in the path all reach the same lock. Take the locks in
   sorted order so two runs cannot deadlock. A run that stops before moving
   anything removes the folders it created if they are still empty. The system releases a lock when its process dies, so a
@@ -416,9 +450,9 @@ The command's flags get a few end-to-end tests of their own.
 8. `--dry-run` changes nothing and prints a `plan:` line that is the same on
    two runs.
 9. `--plan`: the matching hash runs; a hash taken before adding a source file,
-   occupying a target, or **replacing a source with a different file at the
-   same path** refuses and changes nothing. A source swapped during the run
-   (between the check and its own write) stops the run as stale.
+   occupying a target, **replacing a source with a different file at the
+   same path**, or **replacing a destination folder** with another folder at
+   the same path, refuses and changes nothing.
 10. Copy: the sources are unchanged, the copies keep their mtime, and no
     `.roundup-*` file is left after a success, a failure or a cancel.
 11. Undo: a move journal restores files, including into pruned folders; a copy
@@ -436,6 +470,14 @@ The command's flags get a few end-to-end tests of their own.
     `..` path or a different letter case waits for the first; a refused run
     leaves no empty destination folder behind.
 17. Preview: a 10,000-file plan lists every row.
+18. Races, with a helper process that swaps paths on cue:
+    - a destination folder swapped mid-run: every file still lands in the
+      folder that was checked, and the new folder is untouched;
+    - a source swapped right before its move: the swapped-in file is renamed
+      back, the run stops as stale, and the journal holds only planned files;
+    - a source swapped during a copy: the copy holds the checked file's bytes;
+    - a source swapped during a cross-volume move: nothing is removed that
+      wasn't checked.
 
 Before release, check by hand in Finder:
 
