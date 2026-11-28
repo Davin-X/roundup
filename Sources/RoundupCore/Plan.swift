@@ -80,6 +80,9 @@ public struct Plan: Sendable {
     public let rows: [Row]
     /// Files left alone because they are already in their destination, or in a selected destination folder.
     public let skipped: Int
+    /// Rows whose contents are only in the cloud (iCloud Drive, not downloaded). macOS downloads one when
+    /// it is read, so it can be slow, fails offline, and a cancel waits for the download.
+    public let inCloud: Int
     public let fingerprint: String
 }
 
@@ -110,6 +113,7 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
 
     var taken: [(item: Item, identity: SourceIdentity, destination: String)] = []
     var skipped = 0
+    var inCloud = 0
     var parentFolders: [String: FolderIdentity?] = [:]
     for item in scan.items {
         try Task.checkCancellation()
@@ -124,6 +128,7 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
         guard lstat(item.path, &st) == 0 else { continue } // gone since the scan
         let identity = SourceIdentity(device: st.st_dev, file: st.st_ino, size: st.st_size,
                                       mtimeSeconds: st.st_mtimespec.tv_sec, mtimeNanoseconds: st.st_mtimespec.tv_nsec)
+        if isDataless(st.st_flags) { inCloud += 1 }
         taken.append((item, identity, destination))
     }
 
@@ -151,9 +156,12 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     }
 
     let planned = destinations.map { Destination(path: $0, identity: identities[$0]) }
-    return Plan(operation: request.operation, destinations: planned, rows: rows, skipped: skipped,
+    return Plan(operation: request.operation, destinations: planned, rows: rows, skipped: skipped, inCloud: inCloud,
                 fingerprint: fingerprint(request.operation, planned, rows))
 }
+
+/// A file whose data a file provider has not downloaded.
+func isDataless(_ flags: UInt32) -> Bool { flags & UInt32(SF_DATALESS) != 0 }
 
 /// The spec's "Plan check": operation, destinations with identities, then each source, its identity and its target.
 /// Fields are NUL-separated, since a path can hold any other byte.

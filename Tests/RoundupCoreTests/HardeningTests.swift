@@ -230,14 +230,15 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
     #expect(try undo(outcome.journal).undone == 1)
 }
 
-/// A small APFS RAM disk, mounted under /Volumes and detached when the returned value goes away; nil if it can't be made.
+/// A small RAM disk, APFS unless told otherwise, mounted under /Volumes and detached when the returned value goes away; nil if it can't be made.
 final class RamDisk {
     let device: String, path: String
-    init?() {
-        let name = "RoundupTest-\(UUID().uuidString.prefix(8))"
+    init?(_ format: String = "APFS", sectors: Int = 20480) {
+        // FAT volume names hold 11 characters.
+        let name = "RU\(UUID().uuidString.prefix(8))"
         let attach = Process(), out = Pipe()
         attach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        attach.arguments = ["attach", "-nomount", "ram://20480"] // 10 MB
+        attach.arguments = ["attach", "-nomount", "ram://\(sectors)"] // 512-byte sectors, 10 MB by default
         attach.standardOutput = out
         attach.standardError = FileHandle.nullDevice
         guard (try? attach.run()) != nil else { return nil }
@@ -247,7 +248,7 @@ final class RamDisk {
         guard attach.terminationStatus == 0, device.hasPrefix("/dev/disk") else { return nil }
         let erase = Process()
         erase.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        erase.arguments = ["erasevolume", "APFS", name, device]
+        erase.arguments = ["erasevolume", format, name, device]
         erase.standardOutput = FileHandle.nullDevice
         erase.standardError = FileHandle.nullDevice
         try? erase.run()
@@ -298,4 +299,124 @@ final class RamDisk {
     #expect(contents(d + "c.jpg") == "checked" && contents(c + ".aside") == "checked")
     let left = try FileManager.default.contentsOfDirectory(atPath: src)
     #expect(left.count == 2 && left.contains("c.jpg.aside") && contents(src + "/" + left.first { $0.hasPrefix(".roundup-") }!) == "impostor")
+}
+
+// External drives: exFAT and FAT have no exclusive rename and renumber empty files; HFS+ has no clones.
+@Test(arguments: [("ExFAT", 20480), ("MS-DOS FAT32", 131_072), ("HFS+", 20480)])
+func externalDrive(format: String, sectors: Int) throws {
+    guard let disk = RamDisk(format, sectors: sectors) else {
+        Issue.record("can't make a \(format) RAM disk")
+        return
+    }
+    func listing(_ folder: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
+    }
+    let src = disk.path + "/src", dest = disk.path + "/dest"
+    mkdir(src, 0o755); mkdir(src + "/sub", 0o755)
+    let a = rawFile(src + "/a.jpg", "a"), b = rawFile(src + "/sub/b.jpg", "b"), empty = rawFile(src + "/empty.jpg", "")
+    setxattr(a, "com.example.tag", "v", 1, 0, 0)
+    func intact() -> Bool { contents(a) == "a" && contents(b) == "b" && contents(empty) == "" }
+
+    // Within the drive: move and undo.
+    let move = Runner(selection: [src], request: Request(.move, to: dest))
+    let moved = try move.run(try move.plan())
+    #expect(moved.done == 3 && moved.stopped == nil && moved.failures.isEmpty)
+    #expect(listing(dest) == ["a.jpg", "b.jpg", "empty.jpg"] && listing(src).isEmpty)
+    #expect(getxattr(dest + "/a.jpg", "com.example.tag", nil, 0, 0, 0) == 1)
+    let back = try undo(moved.journal)
+    #expect(back.undone == 3 && back.failures.isEmpty && intact() && listing(dest).isEmpty)
+
+    // Within the drive: copy, then a name that appears just before the rename is not replaced.
+    let copy = Runner(selection: [src], request: Request(.copy, to: dest))
+    let copied = try copy.run(try copy.plan())
+    #expect(copied.done == 3 && copied.failures.isEmpty && intact())
+    #expect(listing(dest) == ["a.jpg", "b.jpg", "empty.jpg"]) // no temp file left
+    for name in listing(dest) { unlink(dest + "/" + name) }
+    let plan = try move.plan()
+    let raced = try Race.$hook.withValue({ _ in rawFile(dest + "/a.jpg", "theirs") }) { try move.run(plan) }
+    #expect(raced.done == 0 && raced.stopped == .stale(dest + "/a.jpg"))
+    #expect(contents(dest + "/a.jpg") == "theirs" && intact())
+    unlink(dest + "/a.jpg")
+
+    // Off the drive and back, then onto the drive from the Mac's own volume.
+    let t = Temp()
+    let out = Runner(selection: [src], request: Request(.move, to: t.path + "/out"))
+    let left = try out.run(try out.plan())
+    #expect(left.done == 3 && left.stopped == nil && left.failures.isEmpty && listing(src).isEmpty)
+    let returned = try undo(left.journal)
+    #expect(returned.undone == 3 && returned.failures.isEmpty && intact() && listing(t.path + "/out").isEmpty)
+    let local = t.file("local/c.jpg", "c"), localEmpty = t.file("local/d.jpg", "")
+    let onto = Runner(selection: [t.path + "/local"], request: Request(.move, to: dest))
+    let arrived = try onto.run(try onto.plan())
+    #expect(arrived.done == 2 && arrived.failures.isEmpty && listing(dest) == ["c.jpg", "d.jpg"])
+    let home = try undo(arrived.journal)
+    #expect(home.undone == 2 && home.failures.isEmpty && contents(local) == "c" && contents(localEmpty) == "")
+}
+
+// A large full copy (across volumes, so no clone) stops partway when cancelled: no partial or temp file,
+// the sources stay whole. The copy that undo uses across volumes stops the same way.
+@Test(arguments: [RoundupCore.Operation.copy, .move])
+func cancelDuringALargeCopy(operation: RoundupCore.Operation) async throws {
+    guard let disk = RamDisk("APFS", sectors: 131_072) else {
+        Issue.record("can't make a RAM disk")
+        return
+    }
+    let t = Temp()
+    let big = Data(repeating: 7, count: 16 << 20)
+    let source = t.folder("src") + "/big.mov"
+    FileManager.default.createFile(atPath: source, contents: big)
+    let r = Runner(selection: [t.path + "/src"], request: Request(operation, to: disk.path + "/dest"))
+    let plan = try r.plan()
+    // Cancelled as the row starts, so the first status call inside the copy sees it.
+    nonisolated(unsafe) let runner = r // read only, and each task is awaited before the next line
+    let stopped = try await Task { try runner.run(plan) { _ in withUnsafeCurrentTask { $0?.cancel() } } }.value
+    #expect(stopped.stopped == .cancelled && stopped.done == 0 && stopped.failures.isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: disk.path + "/dest").isEmpty)
+    #expect(t.listing() == ["src", "src/big.mov"] && FileManager.default.contents(atPath: source) == big)
+    #expect(fields(stopped.journal) == [operation == .move ? "move" : "copy"])
+
+    guard operation == .move else { return }
+    unlink(stopped.journal) // journals are named by the second: the next run may come within it
+    let moved = try r.run(try r.plan(), keep: true)
+    #expect(moved.done == 1)
+    let copied = disk.path + "/dest/big.mov", folder = t.path + "/src"
+    let halted = try await Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try copyToTempCancelled(copied, into: folder)
+    }.value
+    #expect(halted && t.listing() == ["src"])
+    let undone = try undo(moved.journal)
+    #expect(undone.undone == 1 && FileManager.default.contents(atPath: source) == big)
+}
+
+/// Whether the copy an undo makes across volumes stops with `cancelled` when its task is.
+private func copyToTempCancelled(_ file: String, into folder: String) throws -> Bool {
+    let from = open(file, O_RDONLY), to = open(folder, O_RDONLY | O_DIRECTORY)
+    defer { close(from); close(to) }
+    do { _ = try copyToTemp(from, into: to) } catch RoundupError.cancelled { return true }
+    return false
+}
+
+// A folder macOS won't let Roundup list (a denied access prompt looks the same as no permission) is never
+// shown as empty: a selected one is an error, one further down is reported.
+@Test func unreadableFoldersAreNotSilent() throws {
+    let t = Temp()
+    t.file("src/a.jpg"); t.file("src/locked/b.jpg")
+    let locked = t.path + "/src/locked"
+    chmod(locked, 0)
+    defer { chmod(locked, 0o755) }
+    #expect(throws: RoundupError.notFound(locked)) { try scan([locked]) }
+    let found = try scan([t.path + "/src"])
+    #expect(found.items.count == 1 && found.unreadable == [locked])
+    #expect(try scan([t.path + "/src"], depth: 1).unreadable.isEmpty) // not looked into, so nothing is missing
+    let said = try roundup("--types", t.path + "/src")
+    #expect(said.status == 0 && said.err.contains("\(locked): can't read this folder"))
+}
+
+// iCloud files that aren't downloaded. Only the kernel can set the flag, so no test can make such a file.
+@Test func datalessFlag() throws {
+    #expect(isDataless(0x4000_0000) && isDataless(0x4000_0020) && !isDataless(0) && !isDataless(UInt32(UF_HIDDEN)))
+    let t = Temp()
+    t.file("src/a.jpg")
+    #expect(try plan(scan([t.path + "/src"]), Request(.copy, to: t.path + "/dest")).inCloud == 0)
 }

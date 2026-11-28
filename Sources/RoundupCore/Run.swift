@@ -112,7 +112,7 @@ private struct File {
         guard identity(at: folder, name) == row.identity else { throw RoundupError.stale(row.source) }
         let mark = try journal.record(row.source, row.target)
         Race.hook?(row.source)
-        guard renameatx_np(folder, name, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+        guard renameExclusive(folder, name, dest, target) == 0 else {
             let code = errno
             journal.cut(to: mark)
             if code == EEXIST { throw RoundupError.stale(row.target) }
@@ -120,8 +120,8 @@ private struct File {
             throw Failed(code)
         }
         // Swapped in the instant before the rename: not ours, so it goes back.
-        guard identity(at: dest, target) == row.identity else {
-            guard renameatx_np(dest, target, folder, name, UInt32(RENAME_EXCL)) == 0 else { throw RoundupError.notPutBack(row.target) }
+        guard isPlanned(identity(at: dest, target), on: dest) else {
+            guard renameExclusive(dest, target, folder, name) == 0 else { throw RoundupError.notPutBack(row.target) }
             journal.cut(to: mark)
             throw RoundupError.stale(row.source)
         }
@@ -137,7 +137,7 @@ private struct File {
             unlinkat(dest, temp, 0)
             throw error
         }
-        guard renameatx_np(dest, temp, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+        guard renameExclusive(dest, temp, dest, target) == 0 else {
             let code = errno
             unlinkat(dest, temp, 0)
             journal.cut(to: mark)
@@ -153,13 +153,13 @@ private struct File {
         while identity(at: folder, hidden) != nil { hidden = tempName() }
         let hiddenPath = (row.source as NSString).deletingLastPathComponent + "/" + hidden
         let mark = try journal.record(row.source, hiddenPath)
-        guard renameatx_np(folder, name, folder, hidden, UInt32(RENAME_EXCL)) == 0 else {
+        guard renameExclusive(folder, name, folder, hidden) == 0 else {
             let code = errno
             journal.cut(to: mark)
             throw code == ENOENT ? RoundupError.stale(row.source) : Failed(code)
         }
         func putBack(_ error: Error) -> Error {
-            guard renameatx_np(folder, hidden, folder, name, UInt32(RENAME_EXCL)) == 0 else { return RoundupError.notPutBack(hiddenPath) }
+            guard renameExclusive(folder, hidden, folder, name) == 0 else { return RoundupError.notPutBack(hiddenPath) }
             journal.cut(to: mark)
             return error
         }
@@ -173,7 +173,7 @@ private struct File {
             unlinkat(dest, temp, 0)
             throw putBack(error)
         }
-        guard renameatx_np(dest, temp, dest, target, UInt32(RENAME_EXCL)) == 0 else {
+        guard renameExclusive(dest, temp, dest, target) == 0 else {
             let code = errno
             unlinkat(dest, temp, 0)
             throw putBack(code == EEXIST ? RoundupError.stale(row.target) : Failed(code))
@@ -185,6 +185,17 @@ private struct File {
         if identity(at: folder, hidden) == identity(st) { unlinkat(folder, hidden, 0) }
     }
 
+    /// Whether a file just renamed on `volume` is still the planned one. exFAT and FAT give an empty
+    /// file a new number on every rename, so there it is matched on size and date (it has no bytes to lose).
+    private func isPlanned(_ found: SourceIdentity?, on volume: Int32) -> Bool {
+        let planned = row.identity
+        guard let found else { return false }
+        if found == planned { return true }
+        return planned.size == 0 && found.size == 0 && found.device == planned.device
+            && found.mtimeSeconds == planned.mtimeSeconds && found.mtimeNanoseconds == planned.mtimeNanoseconds
+            && renumbersEmptyFiles(volume)
+    }
+
     /// Opens `name` in the source folder once, without following a symlink, and checks it is the planned file.
     private func openChecked(_ name: String) throws -> Int32 {
         // O_SYMLINK opens a symlink itself, so it is copied as a link; any other file opens as usual.
@@ -192,7 +203,7 @@ private struct File {
         guard fd >= 0 else { throw errno == ENOENT ? RoundupError.stale(row.source) : Failed() }
         var st = stat()
         fstat(fd, &st)
-        guard identity(st) == row.identity else {
+        guard isPlanned(identity(st), on: folder) else {
             close(fd)
             throw RoundupError.stale(row.source)
         }
@@ -200,8 +211,36 @@ private struct File {
     }
 }
 
+/// Renames without ever replacing a file: 0, or -1 with `errno`, `EEXIST` when the name is taken.
+/// Where the volume has no exclusive rename (exFAT, FAT), the name is claimed with an empty file
+/// made with `O_EXCL`, which is then renamed over.
+// shortcut: there another app could write into that empty file in the instant before the rename and lose
+// it, and a crash in that instant leaves the empty file behind; these volumes offer nothing atomic.
+func renameExclusive(_ fromFolder: Int32, _ from: String, _ toFolder: Int32, _ to: String) -> Int32 {
+    if renameatx_np(fromFolder, from, toFolder, to, UInt32(RENAME_EXCL)) == 0 { return 0 }
+    guard errno == ENOTSUP else { return -1 }
+    let claim = openat(toFolder, to, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard claim >= 0 else { return -1 }
+    defer { close(claim) }
+    if renameat(fromFolder, from, toFolder, to) == 0 { return 0 }
+    let code = errno
+    var made = stat(), there = stat()
+    if fstat(claim, &made) == 0, fstatat(toFolder, to, &there, AT_SYMLINK_NOFOLLOW) == 0,
+       there.st_ino == made.st_ino, there.st_size == 0 { unlinkat(toFolder, to, 0) }
+    errno = code
+    return -1
+}
+
+private func renumbersEmptyFiles(_ fd: Int32) -> Bool {
+    var fs = statfs()
+    guard fstatfs(fd, &fs) == 0 else { return false }
+    let type = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    return type == "exfat" || type == "msdos"
+}
+
 /// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
-/// volume allows it, else a full copy. Leaves nothing behind if it fails.
+/// volume allows it, else a full copy. Leaves nothing behind if it fails, or if the task is
+/// cancelled partway through the bytes, which throws `cancelled`.
 func copyToTemp(_ source: Int32, into dest: Int32) throws -> String {
     while true {
         let temp = tempName()
@@ -222,11 +261,17 @@ func copyToTemp(_ source: Int32, into dest: Int32) throws -> String {
         let out = openat(dest, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         if out < 0 && errno == EEXIST { continue }
         guard out >= 0 else { throw Failed() }
-        let copied = fcopyfile(source, out, nil, copyfile_flags_t(COPYFILE_ALL)) == 0
+        // fcopyfile calls this as the bytes go over, so a cancel doesn't wait for a large file.
+        let stopOnCancel: copyfile_callback_t = { _, _, _, _, _, _ in Task.isCancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE }
+        let state = copyfile_state_alloc()
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(stopOnCancel, to: UnsafeRawPointer.self))
+        let copied = fcopyfile(source, out, state, copyfile_flags_t(COPYFILE_ALL)) == 0
         let code = errno
+        copyfile_state_free(state)
         close(out)
         if copied { return temp }
         unlinkat(dest, temp, 0)
+        if Task.isCancelled { throw RoundupError.cancelled }
         throw Failed(code)
     }
 }

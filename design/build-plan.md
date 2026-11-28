@@ -34,7 +34,7 @@ roundup/
 │   │   ├── Plan.swift           selection + options → ordered rows + fingerprint
 │   │   ├── Rename.swift         plain names and {name}/{ext}/{n} templates
 │   │   ├── Run.swift            move/copy via held folder handles, RENAME_EXCL, fcopyfile, cancel
-│   │   ├── Journal.swift        write-ahead undo record, fsync per entry
+│   │   ├── Journal.swift        write-ahead undo record, written before each change
 │   │   ├── Undo.swift           move back, or copies to Trash
 │   │   └── Lock.swift           flock per destination folder identity, sorted order
 │   └── roundup/               the command (swift-argument-parser)
@@ -51,8 +51,8 @@ roundup/
 | Window | SwiftUI, AppKit where SwiftUI falls short | Standard macOS look, VoiceOver, dark mode for free |
 | Live preview | Swift `Task` per change, cancelled by the next one | Matches the spec's "cancel the running dry run" |
 | Fingerprint | CryptoKit SHA-256 | Built in; same hash the spec defines |
-| Copy | `copyfile` with `COPYFILE_CLONE`, then a full copy if cloning fails | Instant, space-free copies on APFS |
-| Undo record | JSON lines in Application Support | Readable, appendable, survives a crash mid-run |
+| Copy | `fclonefileat` from the open, checked source, then `fcopyfile` if cloning fails | Instant, space-free copies on APFS |
+| Undo record | NUL-separated fields in Application Support (format documented at the top of Journal.swift) | Any path byte but NUL is safe; a journal cut short by a crash still reads |
 | Logs | `os.Logger` | Shows in Console.app; no files to manage |
 | Finder entry | Start with a **Services** item (shows under right-click › Quick Actions); add a Finder Sync extension only if testers can't find it | Services needs no extension for the user to enable; Finder Sync does |
 | Updates (direct download) | Sparkle | The standard for Mac apps outside the App Store |
@@ -74,7 +74,7 @@ Each milestone ends with something that runs and is tested.
    mid-run (kill the process, then undo). The bulk of the work; it is all
    testable without a window.
 3. **The window.** SwiftUI version of the concept page: from → what → to, live
-   preview, run, progress, the nine dialogs, Undo. Calls the core directly.
+   preview, run, progress, the spec's seven dialogs, Undo. Calls the core directly.
 4. **Finder entry.** Services item that opens the window with the selection.
 5. **Hardening.** Folder-access prompts (macOS asks before an app reads
    Desktop, Documents and Downloads; the first run must explain why), external

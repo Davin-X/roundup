@@ -54,6 +54,7 @@ struct Roundup: AsyncParsableCommand {
             levels = n
         }
         let found = try scan(items, depth: levels)
+        for folder in found.unreadable { warn("\(folder): can't read this folder; its files are left out") }
         if types {
             for t in found.types { print("\(t.count)\t\(t.type)") }
             return
@@ -87,6 +88,7 @@ struct Roundup: AsyncParsableCommand {
             print("nothing to move")
             return
         }
+        if planned.inCloud > 0 { warn("\(planned.inCloud) not downloaded from iCloud yet; macOS downloads each one when it is read") }
         if dryRun {
             for row in planned.rows { print("\(row.source) → \(row.target)") }
             print("plan: \(planned.fingerprint)")

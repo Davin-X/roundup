@@ -57,6 +57,10 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
         do {
             if operation == .copy { try trash(target) } else { try moveBack(target, to: source, hiddenHalf: hiddenHalf) }
             result.undone += hiddenHalf ? 0 : 1
+        } catch RoundupError.cancelled { // partway through copying one back across volumes
+            result.cancelled = true
+            kept += pairs[...i].reversed()
+            break
         } catch is Gone {
             if !hiddenHalf { result.gone.append(target) }
         } catch let failed as Failed {
@@ -111,7 +115,7 @@ private func moveBack(_ target: String, to source: String, hiddenHalf: Bool) thr
     let parent = (source as NSString).deletingLastPathComponent
     // mkdir, not FileManager, which would store an accented name decomposed and so not as it was.
     do { _ = try makeFolders(parent) } catch { throw Failed(reason: "can't recreate \(parent)") }
-    if renamex_np(target, source, UInt32(RENAME_EXCL)) == 0 { return }
+    if renameExclusive(AT_FDCWD, target, AT_FDCWD, source) == 0 { return }
     guard errno == EXDEV else { throw errno == EEXIST ? Failed(reason: "the original path is taken; it stays at \(target)") : Failed() }
 
     let file = open(target, O_RDONLY | O_SYMLINK)
@@ -121,7 +125,7 @@ private func moveBack(_ target: String, to source: String, hiddenHalf: Bool) thr
     guard folder >= 0 else { throw Failed() }
     defer { close(folder) }
     let temp = try copyToTemp(file, into: folder)
-    guard renameatx_np(folder, temp, folder, (source as NSString).lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
+    guard renameExclusive(folder, temp, folder, (source as NSString).lastPathComponent) == 0 else {
         let code = errno
         unlinkat(folder, temp, 0)
         throw code == EEXIST ? Failed(reason: "the original path is taken; it stays at \(target)") : Failed(code)

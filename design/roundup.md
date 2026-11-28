@@ -162,12 +162,14 @@ and a destination name that became occupied. On the CLI, `--plan` is optional.
 
 **Folders are held, not looked up again.** When the run starts it opens every
 destination folder and checks its identity against the plan. Source folders
-are opened and checked the same way, one at a time as the run reaches them
-(a selection can span thousands of folders, more than a process may hold
-open). All work goes through those open handles
+are opened one at a time as the run reaches them (a selection can span
+thousands of folders, more than a process may hold open), and each file's
+identity is checked through that open folder. The plan stores no identity for
+source folders: a replaced source folder shows up as files whose identity no
+longer matches. All work goes through those open handles
 (`renameatx_np(srcdir, name, destdir, target, RENAME_EXCL)`). If someone
-replaces a folder at the same path mid-run, files still go to, and come from,
-the folder that was checked.
+replaces a folder at the same path mid-run, files still go to the folder that
+was checked and come from the folder that was opened.
 
 Every write is an exclusive rename: it fails, in one step, if the target name
 exists, so not even another app can be overwritten. The lock keeps other
@@ -293,9 +295,10 @@ safe, and it shows up in the preview.
 - **Move**: an exclusive rename to the planned name.
   - Across volumes a rename is impossible, so the move is a copy (below)
     followed by removing the source, only after the copy is in place.
-- **Copy**: `copyfile` with `COPYFILE_CLONE` to a temporary `.roundup-XXXXXX`
-  file inside the destination, then an exclusive rename to its planned name.
-  On APFS this is a clone; elsewhere `copyfile` makes a full copy.
+- **Copy**: open the source once, check its identity, then copy from that open
+  file to a temporary `.roundup-XXXXXX` file inside the destination
+  (`fclonefileat`, falling back to `fcopyfile`), then an exclusive rename to
+  its planned name. On APFS this is a clone; elsewhere a full copy.
   - The copy keeps dates, permissions and extended attributes, and copies a
     symlink as a link.
   - If the copy fails, or the run is cancelled, the temporary file is removed.
@@ -409,8 +412,9 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
   is complete, skips cleanup, and exits 130.
 - After a successful **move** run, and unless `--keep` is given, remove only the
   folders that **this run emptied**. For each folder a file was moved out of,
-  walking up to its selected root: if only a `.DS_Store` is left, delete that
-  file, then remove the folder. Folders that were already empty are left
+  walking up to, but not including, its selected root: if only a `.DS_Store`
+  is left, delete that file, then remove the folder. A selected folder is
+  never removed, so emptying `~/Downloads` leaves `Downloads` in place. Folders that were already empty are left
   alone. Undo recreates missing parent folders.
 
 ## Errors and exit status

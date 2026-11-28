@@ -15,6 +15,9 @@ public struct Scan: Sendable {
     /// The selection, with symlinks resolved in each item's parent.
     public let roots: [String]
     public let items: [Item]
+    /// Folders inside the selection that couldn't be listed (permissions, or access macOS was told to deny):
+    /// nothing in them is in `items`.
+    public let unreadable: [String]
 
     /// One entry per type, by count (largest first) then by name, as `--types` prints them.
     public var types: [(type: String, count: Int)] {
@@ -29,6 +32,7 @@ public func scan(_ selection: [String], depth: Int? = nil) throws -> Scan {
     if let depth, depth < 1 { throw RoundupError.badDepth }
     let roots = try selection.map(resolveParent)
     var found: [Item] = []
+    var unreadable: [String] = []
     for (selected, root) in zip(selection, roots) {
         var st = stat()
         guard lstat(root, &st) == 0 else { throw RoundupError.notFound(selected) }
@@ -37,11 +41,13 @@ public func scan(_ selection: [String], depth: Int? = nil) throws -> Scan {
             if (root as NSString).lastPathComponent != ".DS_Store" { found.append(item(root, root: root)) }
             continue
         }
-        guard let walk = FileManager.default.enumerator(atPath: root) else { throw RoundupError.notFound(selected) }
+        // The enumerator lists a folder it can't read as empty, so each folder is tried by itself.
+        guard canList(root), let walk = FileManager.default.enumerator(atPath: root) else { throw RoundupError.notFound(selected) }
         while let relative = walk.nextObject() as? String {
             try Task.checkCancellation()
             if walk.fileAttributes?[.type] as? FileAttributeType == .typeDirectory {
                 if let depth, walk.level >= depth { walk.skipDescendants() }
+                else if !canList(root + "/" + relative) { unreadable.append(root + "/" + relative) }
                 continue
             }
             if (relative as NSString).lastPathComponent == ".DS_Store" { continue }
@@ -58,7 +64,13 @@ public func scan(_ selection: [String], depth: Int? = nil) throws -> Scan {
             items.append(next)
         }
     }
-    return Scan(roots: roots, items: items)
+    return Scan(roots: roots, items: items, unreadable: unreadable)
+}
+
+private func canList(_ folder: String) -> Bool {
+    guard let open = opendir(folder) else { return false }
+    closedir(open)
+    return true
 }
 
 private func item(_ path: String, root: String) -> Item {
