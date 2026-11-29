@@ -1,27 +1,25 @@
 <p align="center">
-  <img src="design/icon.png" width="128" height="128" alt="Roundup icon: three lines merging into one arrow">
+  <img src="design/icon.png" width="128" height="128" alt="Three colored documents flowing into one folder">
 </p>
 
 <h1 align="center">Roundup</h1>
 
 <p align="center">
-  <b>Sort files from many folders into one place, and undo it all with one click.</b><br>
+  <b>Gather files by type with previews and undo.</b><br>
   <sub>macOS 14+ · Swift 6 · MIT</sub>
 </p>
 
 ---
 
-Select folders in Finder, tick the kinds of files you want (Images, Videos,
-Documents…), and Roundup moves or copies them into one folder, or one folder
-per kind.
+This repository contains the `roundup` command-line tool and `RoundupCore`, the Swift library used by the [Roundup macOS app](https://github.com/Davin-X/roundup-app). The CLI gathers files by type into one destination or routes file types to different folders.
 
-- **See it first.** Every file is listed before anything happens.
-- **Nothing is overwritten.** A name clash gets a ` (2)` suffix.
-- **Undo puts it all back.** Every run writes a journal, and `--undo` replays it in reverse.
-- **Plain words.** It says Images, not `heic`, and "Every folder inside", not depth.
+- Preview the plan with `--dry-run`. Pass its code to `--plan` to require the same plan when you run the transfer.
+- Existing names are handled by adding a numeric suffix. See the [filesystem limitations](design/hardening.md#2-external-and-exfat-drives) for exFAT and FAT.
+- Use `--undo` to restore moved files or send copies to Trash.
 
-> **Status:** in development. The core (`RoundupCore`: plan, run, undo) and the
-> `roundup` command are built and tested; the Mac app is in progress.
+## Recover an interrupted run
+
+A run records its changes in `~/Library/Application Support/Roundup/`. After stopping or force quitting, use `--undo` for the latest journal or pass the specific journal path. Undo can recover a hidden original from an interrupted cross-volume move and handle staged copies recorded in the journal. Reconnect any involved external drives first. If an original path is occupied, Roundup reports the conflict and keeps the failed item in the journal for retry.
 
 ## Quick start
 
