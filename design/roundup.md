@@ -74,16 +74,16 @@ put the item at the top of the menu, comes later only if testers can't find it.
 The Roundup window reads top to bottom as from → what → to:
 
 1. **From**: the selected folders and files, one per line, each with its file
-   count.
+   count. Past five, only the first four and a Show All button.
 2. **Look in**: a pop-up button with Just these folders (the default), + 1 folder down,
    + 2 folders down, Every folder inside. These map to
    `--depth 1`, `2`, `3` and no `--depth`.
 3. **What to take**: one checkbox per group that is present, with its count
    (`Images 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
-   mixed when only some of its types are ticked. A disclosure, **Choose exact
-   file types**, opens the per-type checkboxes, largest first (`JPG 412`,
-   `HEIC 380`, `No extension 2`), with **All** and **None** buttons. A total
-   line under both reads "794 of 819 files selected".
+   mixed when only some of its types are ticked. Each group opens to
+   its own per-type checkboxes, largest first (`JPG 412`, `HEIC 380`,
+   `No extension 2`). **All** and **None** buttons sit above the list, and a
+   total line under it reads "794 of 819 files selected".
 4. **Action**: a segmented control, Move | Copy.
 5. **New name** (optional): a text field with the placeholder "Keep the
    original names", and a hint showing the first result, such as "IMG_0001.JPG
@@ -190,8 +190,10 @@ case:
   left in the destination.
 - **Move across volumes** first renames the source to a hidden temporary name
   in its own folder, checks that, copies from it, and removes it only once the
-  copy is in place. A swapped file is renamed back, never removed. The
-  temporary name is journaled before the rename, so a crash leaves it undoable.
+  copy is on the disk and in place. A swapped file, or one written to during the
+  copy, is renamed back, never removed. The
+  temporary name is journaled before the rename, and the destination staging
+  path is journaled before copying, so a crash leaves the run undoable.
 - If a file can't be put back (its old name was taken in the meantime), it
   stays where it is, is recorded in the journal, and is named in the error.
 
@@ -218,6 +220,9 @@ permission problem, are reported and the run continues.
 - Symlinks are items, named by the link itself and never followed. This
   includes links to folders and broken links.
 - Folders are never items.
+- A package (a folder macOS shows as one file, such as an app or a photo
+  library) is left whole, selected or not, and reported: taking files out
+  breaks it.
 - Resolve symlinks in each selected item's **parent** folder, never in the
   item itself: a selected symlink stays one item, even if it points to a
   folder, and is never scanned through.
@@ -301,9 +306,10 @@ safe, and it shows up in the preview.
   (`fclonefileat`, falling back to `fcopyfile`), then an exclusive rename to
   its planned name. On APFS this is a clone; elsewhere a full copy.
   - The copy keeps dates, permissions and extended attributes, and copies a
-    symlink as a link.
+    symlink as a link. A file locked in Finder gives an unlocked copy.
+  - A named pipe or other special file can't be copied; it is reported as failed.
   - If the copy fails, or the run is cancelled, the temporary file is removed.
-    A temporary file is never journaled.
+    The temporary path is journaled before it is created so Undo can clean it up after interruption.
   - The sources are never touched, and Copy never cleans up folders.
 
 ## Speed
@@ -383,16 +389,21 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 ## Undo journal
 
 - One journal per run, in `~/Library/Application Support/Roundup/`.
-  `--undo` with no argument takes the latest.
+  `--undo` with no argument takes the latest. `--undo` with `--dry-run` is an error.
 - A journal starts with one record, `move` or `copy`, then source/target
   pairs. A run can have several destinations, so none is stored. Each
   target's folder is its destination.
+- A copy journals its source to a destination temp name before copying, then
+  journals that temp name to the final target before renaming it. A cross-volume
+  move journals the hidden source, destination temp, and final target in order.
+  Undo handles each chain as one file and cleans up an unfinished temp copy.
 - `--undo` on a move journal moves each file back with an exclusive rename. If
   the original path is taken, that item fails and stays in the journal.
 - `--undo` on a copy journal moves each copy that is still there **to the
   Trash**, never deletes it. Even if someone edited a copy after the run,
   nothing is lost. A copy that is already gone is reported and dropped from the
-  journal.
+  journal. One that is only out of reach (its drive is not connected, or its
+  folder can't be read) fails and stays in the journal.
 - `FileManager.trashItem` does the move, so Finder's Put Back works and no
   scripting prompt appears.
 
@@ -406,7 +417,8 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
   sorted order so two runs cannot deadlock. A run that stops before moving
   anything removes the folders it created if they are still empty. The system releases a lock when its process dies, so a
   crash never leaves a folder locked. `--undo` locks the folders of the journal's
-  targets the same way.
+  targets the same way. A run also holds a lock on its journal, and `--undo` takes it
+  before reading, so it waits for a run or another undo still using that journal.
 - Create the undo journal **before** the first change. If it can't be created
   or written, stop before changing anything (or right after the last journaled
   item). There is no "carry on without undo" mode: a change without an undo

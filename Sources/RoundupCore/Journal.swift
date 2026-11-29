@@ -6,9 +6,12 @@
 /// - The first field is `move` or `copy`.
 /// - Then pairs: a source path, then a target path. Each pair is written before its change is made.
 ///   Undo puts each pair's target back at its source, last pair first.
-/// - A cross-volume move writes two pairs for one file: `source → .roundup-XXXXXX` (a hidden name in
-///   the source's own folder, written before that rename), then `.roundup-XXXXXX → target`
-///   (written before the copy lands at the target). Undoing both in reverse order restores it.
+/// - A copy writes `source → .roundup-XXXXXX` before creating its staged copy, then
+///   `.roundup-XXXXXX → target` before its final rename. Undo trashes the staged file if interrupted,
+///   or the final copy if complete.
+/// - A cross-volume move writes `source → .roundup-XXXXXX` before hiding the source, then
+///   `hidden → staged copy` before copying, then `staged copy → target` before its final rename.
+///   Undoing the chain in reverse restores the original, including after interruption.
 /// - A pair whose change did not happen is cut off the end again, so the journal holds only
 ///   planned files that were acted on. If that cut fails, undo finds the target missing and reports it.
 /// - Reading a journal cut short by a crash: drop a last field with no NUL, and a source with no target.
@@ -23,7 +26,7 @@ final class Journal {
     let path: String
     private let fd: Int32
 
-    /// Creates the journal and writes its first record, or throws `journalFailed`.
+    /// Creates the journal, locked until the run ends so undo waits for it, and writes its first record, or throws `journalFailed`.
     init(_ operation: Operation, in folder: String) throws {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
@@ -35,11 +38,11 @@ final class Journal {
         }
         var suffix = 0
         var candidate = prefix + ".journal"
-        var handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+        var handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_EXLOCK | O_APPEND | O_NOFOLLOW, 0o600)
         while handle < 0 && errno == EEXIST {
             suffix += 1
             candidate = "\(prefix)_\(String(format: "%06d", suffix)).journal"
-            handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+            handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_EXLOCK | O_APPEND | O_NOFOLLOW, 0o600)
         }
         guard handle >= 0 else { throw RoundupError.journalFailed(candidate) }
         path = candidate
@@ -57,10 +60,10 @@ final class Journal {
     }
 
     /// Appends a source/target pair and returns the journal's length before it, for `cut(to:)`.
-    // shortcut: write(2) survives a process crash but not a power loss (no fsync per pair); add F_FULLFSYNC if that matters.
     @discardableResult func record(_ source: String, _ target: String) throws -> off_t {
         let before = lseek(fd, 0, SEEK_END)
         try write([source, target])
+        guard fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0 else { throw RoundupError.journalFailed(path) }
         return before
     }
 

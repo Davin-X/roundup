@@ -109,14 +109,14 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     var parentFolders: [String: FolderIdentity?] = [:]
     // A destination can sit inside a selected folder (sorting a folder into its own subfolders).
     // Files already anywhere below such a destination stay put, so a second run changes nothing.
-    // Per folder: 0 = no selected folder above, 1 = a selected folder above, 2 = a destination between it and that folder.
+    // Per folder: 0 = no selected folder above, 1 = a selected folder above, 2 = a destination at or below that folder.
     var reach: [String: Int] = [:]
     func below(_ folder: String) -> Int {
         if let known = reach[folder] { return known }
         let id = statFolder(folder)
         var r = 0
         if let id, folder != "/" {
-            if rootFolders.contains(id) { r = 1 }
+            if rootFolders.contains(id) { r = destinationFolders.contains(id) ? 2 : 1 }
             else { let up = below((folder as NSString).deletingLastPathComponent); r = up == 0 ? 0 : destinationFolders.contains(id) ? 2 : up }
         }
         reach[folder] = r
@@ -145,20 +145,20 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     var rows: [Row] = []
     for destination in destinations {
         let group = groups[destination]!
-        // Names compare case-insensitively, as on a default Mac volume, and existing files count.
-        var reserved = Set(((try? FileManager.default.contentsOfDirectory(atPath: destination)) ?? []).map { $0.lowercased() })
+        // Names compare as on a default Mac volume, and existing files count.
+        var reserved = Set(((try? FileManager.default.contentsOfDirectory(atPath: destination)) ?? []).map(folded))
         for (index, entry) in group.enumerated() {
             let original = (entry.item.path as NSString).lastPathComponent
             var name = request.rename.map { render($0, name: original, n: index + 1, count: group.count) } ?? original
             try checkName(name, source: entry.item.path)
-            if reserved.contains(name.lowercased()) {
+            if reserved.contains(folded(name)) {
                 let (base, ext) = splitName(name)
                 var k = 2
-                while reserved.contains("\(base) (\(k))\(ext)".lowercased()) { k += 1 }
+                while reserved.contains(folded("\(base) (\(k))\(ext)")) { k += 1 }
                 name = "\(base) (\(k))\(ext)"
                 try checkName(name, source: entry.item.path)
             }
-            reserved.insert(name.lowercased())
+            reserved.insert(folded(name))
             rows.append(Row(source: entry.item.path, identity: entry.identity, target: destination + "/" + name, destination: destination))
         }
     }
@@ -167,6 +167,9 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     return Plan(operation: request.operation, destinations: planned, rows: rows, skipped: skipped, inCloud: inCloud,
                 fingerprint: fingerprint(request.operation, planned, rows))
 }
+
+/// `name` without its letter case. Neither step is enough alone: macOS takes "ος" and "ΟΣ" as one name, and "ᲀ" and "В".
+func folded(_ name: String) -> String { name.uppercased().folding(options: .caseInsensitive, locale: nil) }
 
 /// A file whose data a file provider has not downloaded.
 func isDataless(_ flags: UInt32) -> Bool { flags & UInt32(SF_DATALESS) != 0 }

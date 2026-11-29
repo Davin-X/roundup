@@ -36,6 +36,10 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
         ["--ext", "jpg", "--route", "png=\(pictures)", "--dry-run", src],
         ["--route", "jpg=\(pictures)", "--route", "jpg,png=\(t.path)", "--dry-run", src],
         ["--route", "jpg=\(t.path)/missing", "--dry-run", src],
+        ["--route", "=\(pictures)", "--dry-run", src],
+        ["--ext", "", "--to", pictures, "--dry-run", src],
+        ["--to", "", "--dry-run", src],
+        ["--to", pictures, "--dry-run", ""],
     ] {
         let r = try roundup(args)
         #expect(r.status == 1, "\(args)")

@@ -4,7 +4,7 @@ import Testing
 @testable import RoundupCore
 
 /// A temporary folder, removed when the test ends.
-final class Temp {
+final class Temp: Sendable {
     let path: String
     init() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("roundup-\(UUID().uuidString)")
@@ -68,6 +68,7 @@ func sources(_ plan: Plan, in t: Temp) -> [String] { plan.rows.map { String($0.s
     #expect(try parseTypes("jpg, *.PNG") == ["jpg", "png"])
     #expect(try parseTypes(".JPG .") == ["jpg", "."])
     #expect(throws: RoundupError.badTypes("*.")) { try parseTypes("jpg,*.") }
+    #expect(throws: RoundupError.badTypes(" ,")) { try parseTypes(" ,") }
 }
 
 // 4
@@ -223,6 +224,17 @@ func sources(_ plan: Plan, in t: Temp) -> [String] { plan.rows.map { String($0.s
     // A destination above the selected folder takes everything, as before.
     #expect(try plan(s, Request(.move, to: t.path)).rows.count == 3)
     #expect(throws: RoundupError.notAFolder(t.path + "/src/a.mp4")) { try plan(s, Request(.move, to: t.path + "/src/a.mp4")) }
+}
+
+@Test func destinationSelectedWithItsParentSkipsWhatIsBelowIt() throws {
+    let t = Temp()
+    let a = t.file("src/a.jpg")
+    let dest = (t.file("src/dest/b.jpg") as NSString).deletingLastPathComponent
+    t.file("src/dest/sub/c.jpg"); t.file("src/dest/sub/deep/d.jpg")
+    let p = try plan(scan([t.path + "/src", dest]), Request(.move, to: dest))
+    #expect(p.rows.map(\.source) == [a] && p.skipped == 3)
+    // A folder selected by itself inside the destination is still taken.
+    #expect(try plan(scan([dest, dest + "/sub"]), Request(.move, to: dest)).rows.count == 2)
 }
 
 @Test func selectedDestinationAndItsFilesAreSkipped() throws {

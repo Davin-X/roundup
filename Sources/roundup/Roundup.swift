@@ -38,6 +38,7 @@ struct Roundup: AsyncParsableCommand {
 
     func roundup() throws {
         if undo {
+            if dryRun { throw fail("--undo can't be used with --dry-run") }
             guard items.count <= 1 else { throw fail("--undo takes at most one journal") }
             let undone = try RoundupCore.undo(items.first.map(expand) ?? latestJournal())
             for target in undone.gone { warn("\(target): already gone") }
@@ -48,6 +49,8 @@ struct Roundup: AsyncParsableCommand {
             return
         }
         guard !items.isEmpty else { throw fail("choose the folders or files to gather from") }
+        if items.contains("") { throw fail("an item to gather from is empty") } // an empty path would mean the current folder
+        if to == "" { throw fail("--to is empty") }
         var levels: Int?
         if let depth {
             guard let n = Int(depth), n >= 1 else { throw fail("--depth must be a whole number, 1 or more") }
@@ -55,6 +58,7 @@ struct Roundup: AsyncParsableCommand {
         }
         let found = try scan(items, depth: levels)
         for folder in found.unreadable { warn("\(folder): can't read this folder; its files are left out") }
+        for package in found.packages { warn("\(package): a package, left whole") }
         if types {
             for t in found.types { print("\(t.count)\t\(t.type)") }
             return
@@ -121,7 +125,7 @@ func warn(_ text: String) {
 func describe(_ error: RoundupError) -> String {
     switch error {
     case .badDepth: "--depth must be a whole number, 1 or more"
-    case .badTypes(let token): "not a file type: \(token)"
+    case .badTypes(let token): "not a file type: \"\(token)\""
     case .badTemplate(let template): "the template needs {name} or {n}, or every file gets the same name: \(template)"
     case .badName(let source, let name): "bad name \"\(name)\" for \(source)"
     case .notAFolder(let path): "not a folder: \(path)"

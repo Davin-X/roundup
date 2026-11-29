@@ -161,7 +161,14 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
             if source == b { sh(#"printf theirs > "$1""#, d + "b.jpg") }
         }) { try r.run(plan) }
         #expect(outcome.stopped == .stale(d + "b.jpg") && outcome.done == 1, "\(operation)")
-        #expect(fields(outcome.journal) == [operation == .move ? "move" : "copy", a, d + "a.jpg"])
+        let entries = fields(outcome.journal)
+        if operation == .move {
+            #expect(entries == ["move", a, d + "a.jpg"])
+        } else {
+            try #require(entries.count == 5)
+            #expect(entries == ["copy", a, entries[2], entries[2], d + "a.jpg"])
+            #expect(entries[2].hasPrefix(d + ".roundup-"))
+        }
         #expect(contents(d + "b.jpg") == "theirs" && contents(b) == "ours")
         #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.jpg", "src"] + (operation == .move ? [] : ["src/a.jpg"]) + ["src/b.jpg"])
     }
@@ -278,7 +285,7 @@ final class RamDisk {
     #expect(outcome.done == 2 && outcome.stopped == nil && outcome.failures.isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: src).isEmpty) // no hidden name left, sub pruned
     #expect(contents(d + "a.jpg") == "a" && contents(d + "b.jpg") == "b")
-    #expect(fields(outcome.journal).count == 9) // two pairs per file
+    #expect(fields(outcome.journal).count == 13) // three pairs per file
 
     let undone = try undo(outcome.journal)
     #expect(undone.undone == 2 && undone.failures.isEmpty && undone.gone.isEmpty)
@@ -299,6 +306,86 @@ final class RamDisk {
     #expect(contents(d + "c.jpg") == "checked" && contents(c + ".aside") == "checked")
     let left = try FileManager.default.contentsOfDirectory(atPath: src)
     #expect(left.count == 2 && left.contains("c.jpg.aside") && contents(src + "/" + left.first { $0.hasPrefix(".roundup-") }!) == "impostor")
+}
+
+// The original written to while it is copied across volumes, by a run and then by its undo: the edit is kept.
+@Test func editedDuringACrossVolumeCopy() throws {
+    guard let disk = RamDisk() else {
+        Issue.record("can't make a RAM disk")
+        return
+    }
+    let t = Temp()
+    let a = t.file("src/a.txt", "old"), moved = disk.path + "/dest/a.txt"
+    @Sendable func write(_ text: String, to handle: Int32) { _ = pwrite(handle, text, text.utf8.count, 0) }
+    let r = Runner(selection: [t.path + "/src"], request: Request(.move, to: disk.path + "/dest"))
+    let plan = try r.plan()
+    let editor = open(a, O_WRONLY)
+    defer { close(editor) }
+    let stopped = try Race.$copied.withValue({ write("edited", to: editor) }) { try r.run(plan) }
+    #expect(stopped.done == 0 && stopped.stopped == .stale(a) && fields(stopped.journal) == ["move"])
+    #expect(contents(a) == "edited" && t.listing() == ["src", "src/a.txt"])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: disk.path + "/dest").isEmpty)
+
+    unlink(stopped.journal) // journals are named by the second: the next run may come within it
+    let outcome = try r.run(try r.plan(), keep: true)
+    #expect(outcome.done == 1 && contents(moved) == "edited")
+    let mover = open(moved, O_WRONLY)
+    defer { close(mover) }
+    let failed = try Race.$copied.withValue({ write("edited again", to: mover) }) { try undo(outcome.journal) }
+    #expect(failed.undone == 0 && failed.failures.count == 1 && contents(moved) == "edited again" && t.listing() == ["src"])
+    #expect(try undo(outcome.journal).undone == 1)
+    #expect(contents(a) == "edited again" && t.listing() == ["src", "src/a.txt"])
+}
+
+// A file locked in Finder is copied, unlocked, by a clone and by a full copy; no hidden file is left.
+@Test func lockedFileIsCopied() throws {
+    guard let disk = RamDisk() else {
+        Issue.record("can't make a RAM disk")
+        return
+    }
+    let t = Temp()
+    let a = t.file("src/a.txt", "a")
+    chflags(a, UInt32(UF_IMMUTABLE))
+    defer { chflags(a, 0) }
+    for dest in [t.path + "/dest", disk.path + "/dest"] {
+        let r = Runner(selection: [t.path + "/src"], request: Request(.copy, to: dest))
+        let outcome = try r.run(try r.plan())
+        #expect(outcome.done == 1 && outcome.failures.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest) == ["a.txt"])
+        #expect(contents(dest + "/a.txt") == "a" && chflags(dest + "/a.txt", 0) == 0)
+        var st = stat()
+        #expect(lstat(a, &st) == 0 && st.st_flags & UInt32(UF_IMMUTABLE) != 0)
+    }
+}
+
+// Opening a named pipe waits for a writer: copying one must fail instead.
+@Test(.timeLimit(.minutes(1))) func namedPipeFailsInsteadOfHanging() throws {
+    let t = Temp()
+    t.file("src/a.txt")
+    #expect(mkfifo(t.path + "/src/pipe", 0o644) == 0)
+    let r = Runner(selection: [t.path + "/src"], request: Request(.copy, to: t.path + "/dest"))
+    let outcome = try r.run(try r.plan())
+    #expect(outcome.done == 1 && outcome.failures.map(\.source) == [t.path + "/src/pipe"])
+    #expect(t.listing() == ["dest", "dest/a.txt", "src", "src/a.txt", "src/pipe"])
+}
+
+// Names macOS takes as one although their lowercase forms differ.
+@Test func namesThatDifferOnlyByFolding() throws {
+    let t = Temp()
+    t.file("src/1/\u{3BF}\u{3C2}.txt"); t.file("src/2/\u{39F}\u{3A3}.txt")
+    t.file("src/3/\u{1C80}.txt"); t.file("src/4/\u{412}.txt")
+    let r = Runner(selection: [t.path + "/src"], request: Request(.move, to: t.path + "/dest"))
+    let outcome = try r.run(try r.plan())
+    #expect(outcome.done == 4 && outcome.stopped == nil && outcome.renamed == 2)
+}
+
+// A selected folder is never removed, even inside another selected one.
+@Test func nestedSelectedFolderIsKept() throws {
+    let t = Temp()
+    t.file("a/x.txt"); t.file("a/b/y.txt")
+    let r = Runner(selection: [t.path + "/a", t.path + "/a/b"], request: Request(.move, to: t.path + "/dest"))
+    #expect(try r.run(try r.plan()).done == 2)
+    #expect(t.listing() == ["a", "a/b", "dest", "dest/x.txt", "dest/y.txt"])
 }
 
 // External drives: exFAT and FAT have no exclusive rename and renumber empty files; HFS+ has no clones.
@@ -368,8 +455,7 @@ func cancelDuringALargeCopy(operation: RoundupCore.Operation) async throws {
     let r = Runner(selection: [t.path + "/src"], request: Request(operation, to: disk.path + "/dest"))
     let plan = try r.plan()
     // Cancelled as the row starts, so the first status call inside the copy sees it.
-    nonisolated(unsafe) let runner = r // read only, and each task is awaited before the next line
-    let stopped = try await Task { try runner.run(plan) { _ in withUnsafeCurrentTask { $0?.cancel() } } }.value
+    let stopped = try await Task { try r.run(plan) { _ in withUnsafeCurrentTask { $0?.cancel() } } }.value
     #expect(stopped.stopped == .cancelled && stopped.done == 0 && stopped.failures.isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: disk.path + "/dest").isEmpty)
     #expect(t.listing() == ["src", "src/big.mov"] && FileManager.default.contents(atPath: source) == big)
@@ -411,6 +497,19 @@ private func copyToTempCancelled(_ file: String, into folder: String) throws -> 
     #expect(try scan([t.path + "/src"], depth: 1).unreadable.isEmpty) // not looked into, so nothing is missing
     let said = try roundup("--types", t.path + "/src")
     #expect(said.status == 0 && said.err.contains("\(locked): can't read this folder"))
+}
+
+// Taking files out of an app or a document that is a folder inside breaks it, so a package is left whole and reported.
+@Test func packagesAreLeftWhole() throws {
+    let t = Temp()
+    t.file("src/a.jpg"); t.file("src/sub/b.jpg"); t.file("src/sub/X.app/Contents/Info.plist"); t.file("src/note.rtfd/pic.png")
+    let found = try scan([t.path + "/src"])
+    #expect(found.items.map(\.type) == ["jpg", "jpg"])
+    #expect(Set(found.packages) == [t.path + "/src/sub/X.app", t.path + "/src/note.rtfd"])
+    let selected = try scan([t.path + "/src/note.rtfd"])
+    #expect(selected.items.isEmpty && selected.packages == [t.path + "/src/note.rtfd"])
+    let said = try roundup("--types", t.path + "/src")
+    #expect(said.status == 0 && said.out == "2\tjpg\n" && said.err.contains("X.app: a package, left whole"))
 }
 
 // iCloud files that aren't downloaded. Only the kernel can set the flag, so no test can make such a file.
