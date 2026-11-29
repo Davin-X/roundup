@@ -74,16 +74,16 @@ put the item at the top of the menu, comes later only if testers can't find it.
 The Roundup window reads top to bottom as from → what → to:
 
 1. **From**: the selected folders and files, one per line, each with its file
-   count.
+   count. Past five, only the first four and a Show All button.
 2. **Look in**: a pop-up button with Just these folders (the default), + 1 folder down,
    + 2 folders down, Every folder inside. These map to
    `--depth 1`, `2`, `3` and no `--depth`.
 3. **What to take**: one checkbox per group that is present, with its count
    (`Images 792`, `Videos 22`, `Documents 3`, `Other 2`). A group checkbox is
-   mixed when only some of its types are ticked. A disclosure, **Choose exact
-   file types**, opens the per-type checkboxes, largest first (`JPG 412`,
-   `HEIC 380`, `No extension 2`), with **All** and **None** buttons. A total
-   line under both reads "794 of 819 files selected".
+   mixed when only some of its types are ticked. Each group opens to
+   its own per-type checkboxes, largest first (`JPG 412`, `HEIC 380`,
+   `No extension 2`). **All** and **None** buttons sit above the list, and a
+   total line under it reads "794 of 819 files selected".
 4. **Action**: a segmented control, Move | Copy.
 5. **New name** (optional): a text field with the placeholder "Keep the
    original names", and a hint showing the first result, such as "IMG_0001.JPG
