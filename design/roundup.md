@@ -219,6 +219,9 @@ permission problem, are reported and the run continues.
 - Symlinks are items, named by the link itself and never followed. This
   includes links to folders and broken links.
 - Folders are never items.
+- A package (a folder macOS shows as one file, such as an app or a photo
+  library) is left whole, selected or not, and reported: taking files out
+  breaks it.
 - Resolve symlinks in each selected item's **parent** folder, never in the
   item itself: a selected symlink stays one item, even if it points to a
   folder, and is never scanned through.

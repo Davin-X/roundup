@@ -58,6 +58,7 @@ struct Roundup: AsyncParsableCommand {
         }
         let found = try scan(items, depth: levels)
         for folder in found.unreadable { warn("\(folder): can't read this folder; its files are left out") }
+        for package in found.packages { warn("\(package): a package, left whole") }
         if types {
             for t in found.types { print("\(t.count)\t\(t.type)") }
             return

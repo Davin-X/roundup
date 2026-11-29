@@ -492,6 +492,19 @@ private func copyToTempCancelled(_ file: String, into folder: String) throws -> 
     #expect(said.status == 0 && said.err.contains("\(locked): can't read this folder"))
 }
 
+// Taking files out of an app or a document that is a folder inside breaks it, so a package is left whole and reported.
+@Test func packagesAreLeftWhole() throws {
+    let t = Temp()
+    t.file("src/a.jpg"); t.file("src/sub/b.jpg"); t.file("src/sub/X.app/Contents/Info.plist"); t.file("src/note.rtfd/pic.png")
+    let found = try scan([t.path + "/src"])
+    #expect(found.items.map(\.type) == ["jpg", "jpg"])
+    #expect(Set(found.packages) == [t.path + "/src/sub/X.app", t.path + "/src/note.rtfd"])
+    let selected = try scan([t.path + "/src/note.rtfd"])
+    #expect(selected.items.isEmpty && selected.packages == [t.path + "/src/note.rtfd"])
+    let said = try roundup("--types", t.path + "/src")
+    #expect(said.status == 0 && said.out == "2\tjpg\n" && said.err.contains("X.app: a package, left whole"))
+}
+
 // iCloud files that aren't downloaded. Only the kernel can set the flag, so no test can make such a file.
 @Test func datalessFlag() throws {
     #expect(isDataless(0x4000_0000) && isDataless(0x4000_0020) && !isDataless(0) && !isDataless(UInt32(UF_HIDDEN)))
