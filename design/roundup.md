@@ -192,7 +192,8 @@ case:
   in its own folder, checks that, copies from it, and removes it only once the
   copy is on the disk and in place. A swapped file, or one written to during the
   copy, is renamed back, never removed. The
-  temporary name is journaled before the rename, so a crash leaves it undoable.
+  temporary name is journaled before the rename, and the destination staging
+  path is journaled before copying, so a crash leaves the run undoable.
 - If a file can't be put back (its old name was taken in the meantime), it
   stays where it is, is recorded in the journal, and is named in the error.
 
@@ -308,7 +309,7 @@ safe, and it shows up in the preview.
     symlink as a link. A file locked in Finder gives an unlocked copy.
   - A named pipe or other special file can't be copied; it is reported as failed.
   - If the copy fails, or the run is cancelled, the temporary file is removed.
-    A temporary file is never journaled.
+    The temporary path is journaled before it is created so Undo can clean it up after interruption.
   - The sources are never touched, and Copy never cleans up folders.
 
 ## Speed
@@ -392,6 +393,10 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 - A journal starts with one record, `move` or `copy`, then source/target
   pairs. A run can have several destinations, so none is stored. Each
   target's folder is its destination.
+- A copy journals its source to a destination temp name before copying, then
+  journals that temp name to the final target before renaming it. A cross-volume
+  move journals the hidden source, destination temp, and final target in order.
+  Undo handles each chain as one file and cleans up an unfinished temp copy.
 - `--undo` on a move journal moves each file back with an exclusive rename. If
   the original path is taken, that item fails and stays in the journal.
 - `--undo` on a copy journal moves each copy that is still there **to the

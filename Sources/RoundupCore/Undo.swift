@@ -69,15 +69,22 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
         let (source, target) = pairs[i]
         // The second half of a cross-volume move: its source is the hidden name the first half made.
         let hiddenHalf = operation == .move && i > 0 && pairs[i - 1].target == source
+        let stagedTemp = operation == .copy && i + 1 < pairs.count && pairs[i + 1].source == target
         do {
-            if operation == .copy { try trash(target) } else { try moveBack(target, to: source, hiddenHalf: hiddenHalf) }
-            result.undone += hiddenHalf ? 0 : 1
+            if operation == .copy {
+                try trash(target)
+                result.undone += 1
+                if i > 0 && pairs[i - 1].target == source { i -= 1 } // skip the staged temp after removing the final copy
+            } else {
+                try moveBack(target, to: source, hiddenHalf: hiddenHalf)
+                result.undone += hiddenHalf ? 0 : 1
+            }
         } catch RoundupError.cancelled { // partway through copying one back across volumes
             result.cancelled = true
             kept += pairs[...i].reversed()
             break
         } catch is Gone {
-            if !hiddenHalf { result.gone.append(target) }
+            if !hiddenHalf && !stagedTemp { result.gone.append(target) }
         } catch let failed as Failed {
             result.failures.append(Failure(source: hiddenHalf ? pairs[i - 1].source : source, reason: failed.reason))
             kept.append(pairs[i])

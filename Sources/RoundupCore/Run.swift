@@ -55,7 +55,6 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
             outcome.stopped = .cancelled
             break
         }
-        progress(row)
         let parent = (row.source as NSString).deletingLastPathComponent
         let name = (row.source as NSString).lastPathComponent
         let target = (row.target as NSString).lastPathComponent
@@ -81,6 +80,7 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
             outcome.stopped = error as? RoundupError
             break
         }
+        progress(row)
     }
 
     if outcome.stopped == nil, plan.operation == .move, !keep { prune(emptied, below: roots) }
@@ -135,10 +135,16 @@ private struct File {
         let source = try openChecked(name)
         defer { close(source) }
         Race.hook?(row.source)
-        let temp = try copyToTemp(source, into: dest)
-        let mark: off_t
-        do { mark = try journal.record(row.source, row.target) } catch {
+        let temp = tempName()
+        let tempPath = row.destination + "/" + temp
+        let mark = try journal.record(row.source, tempPath)
+        do { _ = try copyToTemp(source, into: dest, name: temp) } catch {
+            journal.cut(to: mark)
+            throw error
+        }
+        do { try journal.record(tempPath, row.target) } catch {
             unlinkat(dest, temp, 0)
+            journal.cut(to: mark)
             throw error
         }
         guard renameExclusive(dest, temp, dest, target) == 0 else {
@@ -174,13 +180,16 @@ private struct File {
         var checked = stat(), copied = stat()
         fstat(source, &checked)
         let temp: String
-        do { temp = try copyToTemp(source, into: dest, sync: true) } catch { throw putBack(error) }
+        temp = tempName()
+        let tempPath = row.destination + "/" + temp
+        do { try journal.record(hiddenPath, tempPath) } catch { throw putBack(error) }
+        do { _ = try copyToTemp(source, into: dest, name: temp, sync: true) } catch { throw putBack(error) }
         fstat(source, &copied)
         guard identity(copied) == identity(checked) else { // written to through a handle another app had open
             unlinkat(dest, temp, 0)
             throw putBack(RoundupError.stale(row.source))
         }
-        do { try journal.record(hiddenPath, row.target) } catch {
+        do { try journal.record(tempPath, row.target) } catch {
             unlinkat(dest, temp, 0)
             throw putBack(error)
         }
@@ -258,14 +267,14 @@ private func renumbersEmptyFiles(_ fd: Int32) -> Bool {
 /// volume allows it, else a full copy. Leaves nothing behind if it fails, or if the task is
 /// cancelled partway through the bytes, which throws `cancelled`. `sync` makes sure the bytes
 /// are on the disk, for a caller about to remove the original.
-func copyToTemp(_ source: Int32, into dest: Int32, sync: Bool = false) throws -> String {
+func copyToTemp(_ source: Int32, into dest: Int32, name: String? = nil, sync: Bool = false) throws -> String {
     while true {
-        let temp = tempName()
+        let temp = name ?? tempName()
         if fclonefileat(source, dest, temp, 0) == 0 {
             unlock(dest, temp)
             return temp
         }
-        if errno == EEXIST { continue }
+        if errno == EEXIST { if name == nil { continue }; throw Failed() }
         var st = stat()
         fstat(source, &st)
         if st.st_mode & S_IFMT == S_IFLNK {
@@ -275,11 +284,11 @@ func copyToTemp(_ source: Int32, into dest: Int32, sync: Bool = false) throws ->
             link[n] = 0
             // shortcut: a link copied off APFS gets new dates, not the original's; keep them with utimensat if asked.
             if symlinkat(link, dest, temp) == 0 { return temp }
-            if errno == EEXIST { continue }
+            if errno == EEXIST && name == nil { continue }
             throw Failed()
         }
         let out = openat(dest, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        if out < 0 && errno == EEXIST { continue }
+        if out < 0 && errno == EEXIST && name == nil { continue }
         guard out >= 0 else { throw Failed() }
         // fcopyfile calls this as the bytes go over, so a cancel doesn't wait for a large file.
         let stopOnCancel: copyfile_callback_t = { _, _, _, _, _, _ in Task.isCancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE }
