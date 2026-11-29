@@ -75,6 +75,11 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
                 try trash(target)
                 result.undone += 1
                 if i > 0 && pairs[i - 1].target == source { i -= 1 } // skip the staged temp after removing the final copy
+            } else if hiddenHalf, i > 1, pairs[i - 2].target == pairs[i - 1].source,
+                      try exists(target), try !exists(source) {
+                // The staged copy has already been published. Keep its final name if undo fails.
+                try moveBack(target, to: pairs[i - 1].source, hiddenHalf: true)
+                i -= 1
             } else {
                 try moveBack(target, to: source, hiddenHalf: hiddenHalf)
                 result.undone += hiddenHalf ? 0 : 1
