@@ -25,7 +25,8 @@ public struct Outcome: Sendable {
 /// After a move that went through, removes the folders it emptied unless `keep`.
 /// `progress` is called before each row.
 public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request, keep: Bool = false,
-                journals: String = journalFolder, progress: (Row) -> Void = { _ in }) throws -> Outcome {
+                journals: String = journalFolder, completed: (Row) -> Void = { _ in },
+                progress: (Row) -> Void = { _ in }) throws -> Outcome {
     let locks = try lock(plan.destinations)
     defer { withExtendedLifetime(locks) {} }
     let roots: [String]
@@ -55,6 +56,7 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
             outcome.stopped = .cancelled
             break
         }
+        progress(row)
         let parent = (row.source as NSString).deletingLastPathComponent
         let name = (row.source as NSString).lastPathComponent
         let target = (row.target as NSString).lastPathComponent
@@ -80,7 +82,7 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
             outcome.stopped = error as? RoundupError
             break
         }
-        progress(row)
+        completed(row)
     }
 
     if outcome.stopped == nil, plan.operation == .move, !keep { prune(emptied, below: roots) }

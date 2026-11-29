@@ -161,7 +161,14 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
             if source == b { sh(#"printf theirs > "$1""#, d + "b.jpg") }
         }) { try r.run(plan) }
         #expect(outcome.stopped == .stale(d + "b.jpg") && outcome.done == 1, "\(operation)")
-        #expect(fields(outcome.journal) == [operation == .move ? "move" : "copy", a, d + "a.jpg"])
+        let entries = fields(outcome.journal)
+        if operation == .move {
+            #expect(entries == ["move", a, d + "a.jpg"])
+        } else {
+            try #require(entries.count == 5)
+            #expect(entries == ["copy", a, entries[2], entries[2], d + "a.jpg"])
+            #expect(entries[2].hasPrefix(d + ".roundup-"))
+        }
         #expect(contents(d + "b.jpg") == "theirs" && contents(b) == "ours")
         #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.jpg", "src"] + (operation == .move ? [] : ["src/a.jpg"]) + ["src/b.jpg"])
     }
@@ -278,7 +285,7 @@ final class RamDisk {
     #expect(outcome.done == 2 && outcome.stopped == nil && outcome.failures.isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: src).isEmpty) // no hidden name left, sub pruned
     #expect(contents(d + "a.jpg") == "a" && contents(d + "b.jpg") == "b")
-    #expect(fields(outcome.journal).count == 9) // two pairs per file
+    #expect(fields(outcome.journal).count == 13) // three pairs per file
 
     let undone = try undo(outcome.journal)
     #expect(undone.undone == 2 && undone.failures.isEmpty && undone.gone.isEmpty)

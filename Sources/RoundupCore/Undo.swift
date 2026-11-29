@@ -86,12 +86,13 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
         } catch is Gone {
             if !hiddenHalf && !stagedTemp { result.gone.append(target) }
         } catch let failed as Failed {
-            result.failures.append(Failure(source: hiddenHalf ? pairs[i - 1].source : source, reason: failed.reason))
-            kept.append(pairs[i])
-            if hiddenHalf { // its first half can't go back without it
-                kept.append(pairs[i - 1])
-                i -= 1
+            var first = i
+            while first > 0 && pairs[first - 1].target == pairs[first].source {
+                first -= 1
             }
+            result.failures.append(Failure(source: pairs[first].source, reason: failed.reason))
+            kept += pairs[first...i].reversed()
+            i = first
         }
         i -= 1
     }
