@@ -16,7 +16,7 @@ Two promises define the feature:
 
 1. **The plan you see is the plan that runs.** If anything would change
    it, the run stops before it touches a single file.
-2. **It never overwrites a file.** A name clash gets a ` (2)` suffix.
+2. **Name clashes get a numeric suffix.** See the [FAT and exFAT limitation](hardening.md#2-external-and-exfat-drives) for concurrent writes during a transfer.
 
 It is built from scratch and shares no code with Merge Folders. Everything it
 needs (planner, lock, undo journal, window) is specified here.
