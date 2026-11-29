@@ -34,12 +34,19 @@ public struct Request: Sendable {
     public var routes: [String: String]
     /// A template (see `template(forNewName:)`); nil keeps the names.
     public var rename: String?
+    /// Paths of scanned items to leave in place.
+    public var excluded: Set<String>
+    /// File names chosen by path (see `newName`), used as they are instead of `rename`.
+    public var names: [String: String]
 
-    public init(_ operation: Operation, to: String? = nil, routes: [String: String] = [:], rename: String? = nil) {
+    public init(_ operation: Operation, to: String? = nil, routes: [String: String] = [:], rename: String? = nil, excluded: Set<String> = [],
+                names: [String: String] = [:]) {
         self.operation = operation
         self.to = to
         self.routes = routes
         self.rename = rename
+        self.excluded = excluded
+        self.names = names
     }
 }
 
@@ -124,6 +131,7 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
     }
     for item in scan.items {
         try Task.checkCancellation()
+        if request.excluded.contains(item.path) { continue }
         guard let requested = request.routes[item.type] ?? request.to, let destination = canonicalOf[requested] else { continue }
         let parent = (item.path as NSString).deletingLastPathComponent
         if parentFolders[parent] == nil { parentFolders[parent] = statFolder(parent) }
@@ -149,7 +157,7 @@ public func plan(_ scan: Scan, _ request: Request) throws -> Plan {
         var reserved = Set(((try? FileManager.default.contentsOfDirectory(atPath: destination)) ?? []).map(folded))
         for (index, entry) in group.enumerated() {
             let original = (entry.item.path as NSString).lastPathComponent
-            var name = request.rename.map { render($0, name: original, n: index + 1, count: group.count) } ?? original
+            var name = request.names[entry.item.path] ?? request.rename.map { render($0, name: original, n: index + 1, count: group.count) } ?? original
             try checkName(name, source: entry.item.path)
             if reserved.contains(folded(name)) {
                 let (base, ext) = splitName(name)
