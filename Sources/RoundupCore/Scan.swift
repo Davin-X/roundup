@@ -102,7 +102,7 @@ public func fileType(_ name: String) -> String {
 }
 
 /// Splits a file name into the part before its final extension and the extension with its dot.
-func splitName(_ name: String) -> (base: String, ext: String) {
+public func splitName(_ name: String) -> (base: String, ext: String) {
     guard let dot = name.lastIndex(of: "."), dot != name.startIndex, name.index(after: dot) != name.endIndex else {
         return (name, "")
     }

@@ -27,6 +27,18 @@ func render(_ template: String, name: String, n: Int, count: Int) -> String {
     return template.contains("{ext}") ? out : out + ext
 }
 
+/// The name typed for `original`, which always keeps its extension. Empty gives the original back; nil is not a usable name.
+public func newName(_ original: String, typed: String) -> String? {
+    let ext = splitName(original).ext
+    var base = typed.trimmingCharacters(in: .whitespaces)
+    if !ext.isEmpty, base.lowercased().hasSuffix(ext.lowercased()) {
+        base = String(base.dropLast(ext.count)).trimmingCharacters(in: .whitespaces)
+    }
+    if base.isEmpty { return original }
+    do { try checkName(base + ext, source: original) } catch { return nil }
+    return base + ext
+}
+
 /// A generated name must be usable as one file name.
 func checkName(_ name: String, source: String) throws {
     guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0"), name.utf8.count <= 255 else {

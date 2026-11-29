@@ -43,6 +43,30 @@ func mtime(_ path: String) -> Int {
                                         b, d + "b.jpg", c, d + "c.jpg"])
 }
 
+@Test func excludedFilesStay() throws {
+    let t = Temp()
+    t.file("src/a.jpg"); let left = t.file("src/sub/a.jpg"); t.file("src/z/a.jpg")
+    let r = Runner(selection: [t.path + "/src"], request: Request(.move, to: t.path + "/dest", excluded: [left]))
+    // The run plans again and must leave the same file out, not refuse; its name frees up for the next one.
+    #expect(try r.run(try r.plan()).done == 2)
+    #expect(t.listing() == ["dest", "dest/a (2).jpg", "dest/a.jpg", "src", "src/sub", "src/sub/a.jpg"])
+}
+
+@Test func chosenNames() throws {
+    let t = Temp()
+    let a = t.file("src/a.jpg"); t.file("src/b.jpg"); let c = t.file("src/c.jpg")
+    let request = Request(.move, to: t.path + "/dest", rename: "x-{n}", names: [a: "x-2.jpg", c: "trip.jpg"])
+    let r = Runner(selection: [t.path + "/src"], request: request)
+    #expect(try r.run(try r.plan()).done == 3)
+    #expect(t.listing() == ["dest", "dest/trip.jpg", "dest/x-2 (2).jpg", "dest/x-2.jpg", "src"])
+
+    #expect(newName("a.jpg", typed: " trip ") == "trip.jpg" && newName("a.jpg", typed: "trip.JPG") == "trip.jpg")
+    #expect(newName("a.jpg", typed: "trip.png") == "trip.png.jpg" && newName("README", typed: "notes") == "notes")
+    #expect(newName("a.jpg", typed: "") == "a.jpg" && newName("a.jpg", typed: ".jpg") == "a.jpg")
+    #expect(newName("a.jpg", typed: "a/b") == nil && newName("README", typed: "..") == nil)
+    #expect(newName("a.jpg", typed: String(repeating: "x", count: 252)) == nil)
+}
+
 @Test func keepLeavesFolders() throws {
     let t = Temp()
     t.file("src/sub/a.jpg")

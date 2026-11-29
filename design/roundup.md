@@ -109,6 +109,16 @@ window opens and again whenever the depth changes. "Scanning…" shows while it
 runs, and the call is cancelled if the window closes. Types keep their ticks
 across depth changes, and a type that appears for the first time starts unticked.
 
+**Leave out.** Right-click a file or a kind in the plan to leave those files out:
+they stay where they are, and move to a "Left out" section with Put Back. ⌘Z
+puts the last ones back, until a run; after it, ⌘Z undoes the run. Nothing is
+remembered once the window closes.
+
+**Rename one file.** Click a new name in the plan to change it, for this plan
+only. The extension stays, the typed name wins over the Rename template, and a
+name that is taken still gets a number. Pointing at a row also shows Preview
+(Quick Look) and Leave Out buttons.
+
 **Live preview.** Any change to the action, depth, types, name or destination
 plans again, 300 ms after the last change, and cancels a plan still in
 progress. While it runs, the old list dims and the run button is
