@@ -190,7 +190,8 @@ case:
   left in the destination.
 - **Move across volumes** first renames the source to a hidden temporary name
   in its own folder, checks that, copies from it, and removes it only once the
-  copy is in place. A swapped file is renamed back, never removed. The
+  copy is on the disk and in place. A swapped file, or one written to during the
+  copy, is renamed back, never removed. The
   temporary name is journaled before the rename, so a crash leaves it undoable.
 - If a file can't be put back (its old name was taken in the meantime), it
   stays where it is, is recorded in the journal, and is named in the error.
@@ -301,7 +302,8 @@ safe, and it shows up in the preview.
   (`fclonefileat`, falling back to `fcopyfile`), then an exclusive rename to
   its planned name. On APFS this is a clone; elsewhere a full copy.
   - The copy keeps dates, permissions and extended attributes, and copies a
-    symlink as a link.
+    symlink as a link. A file locked in Finder gives an unlocked copy.
+  - A named pipe or other special file can't be copied; it is reported as failed.
   - If the copy fails, or the run is cancelled, the temporary file is removed.
     A temporary file is never journaled.
   - The sources are never touched, and Copy never cleans up folders.
@@ -383,7 +385,7 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 ## Undo journal
 
 - One journal per run, in `~/Library/Application Support/Roundup/`.
-  `--undo` with no argument takes the latest.
+  `--undo` with no argument takes the latest. `--undo` with `--dry-run` is an error.
 - A journal starts with one record, `move` or `copy`, then source/target
   pairs. A run can have several destinations, so none is stored. Each
   target's folder is its destination.
@@ -392,7 +394,8 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 - `--undo` on a copy journal moves each copy that is still there **to the
   Trash**, never deletes it. Even if someone edited a copy after the run,
   nothing is lost. A copy that is already gone is reported and dropped from the
-  journal.
+  journal. One that is only out of reach (its drive is not connected, or its
+  folder can't be read) fails and stays in the journal.
 - `FileManager.trashItem` does the move, so Finder's Put Back works and no
   scripting prompt appears.
 
@@ -406,7 +409,8 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
   sorted order so two runs cannot deadlock. A run that stops before moving
   anything removes the folders it created if they are still empty. The system releases a lock when its process dies, so a
   crash never leaves a folder locked. `--undo` locks the folders of the journal's
-  targets the same way.
+  targets the same way. A run also holds a lock on its journal, and `--undo` takes it
+  before reading, so it waits for a run or another undo still using that journal.
 - Create the undo journal **before** the first change. If it can't be created
   or written, stop before changing anything (or right after the last journaled
   item). There is no "carry on without undo" mode: a change without an undo

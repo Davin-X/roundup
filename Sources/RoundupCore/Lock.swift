@@ -71,12 +71,18 @@ public func lock(_ destinations: [Destination], timeout: Double = 30) throws -> 
         let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw giveUp(.notFound(path)) }
         lockFiles.append(fd)
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else { throw giveUp(.lockTimeout) }
-            usleep(50_000)
-        }
+        guard waitForLock(fd, until: deadline) else { throw giveUp(.lockTimeout) }
     }
     return Locks(folders: folders, created: created, lockFiles: lockFiles)
+}
+
+/// Whether `fd` could be locked by `deadline`.
+func waitForLock(_ fd: Int32, until deadline: Date) -> Bool {
+    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+        guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else { return false }
+        usleep(50_000)
+    }
+    return true
 }
 
 /// Makes `path` and any missing parents; returns the ones made, deepest first.

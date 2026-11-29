@@ -90,7 +90,11 @@ public func run(_ plan: Plan, selection: [String], depth: Int?, request: Request
 /// Test-only: called with the row's source in the instant between the last check and the change it guards
 /// (before a move's rename, after a copy opens its source, before a cross-volume move removes its hidden original),
 /// so race tests can swap a path there; a task-local, so tests running in parallel never see each other's.
-enum Race { @TaskLocal static var hook: (@Sendable (String) -> Void)? }
+enum Race {
+    @TaskLocal static var hook: (@Sendable (String) -> Void)?
+    /// Called once the bytes of a full copy are over, for a test to change the original mid-move.
+    @TaskLocal static var copied: (@Sendable () -> Void)?
+}
 
 /// A per-file error: the run reports it and goes on.
 struct Failed: Error {
@@ -167,8 +171,15 @@ private struct File {
         let source: Int32
         do { source = try openChecked(hidden) } catch { throw putBack(error) }
         defer { close(source) }
+        var checked = stat(), copied = stat()
+        fstat(source, &checked)
         let temp: String
-        do { temp = try copyToTemp(source, into: dest) } catch { throw putBack(error) }
+        do { temp = try copyToTemp(source, into: dest, sync: true) } catch { throw putBack(error) }
+        fstat(source, &copied)
+        guard identity(copied) == identity(checked) else { // written to through a handle another app had open
+            unlinkat(dest, temp, 0)
+            throw putBack(RoundupError.stale(row.source))
+        }
         do { try journal.record(hiddenPath, row.target) } catch {
             unlinkat(dest, temp, 0)
             throw putBack(error)
@@ -178,11 +189,10 @@ private struct File {
             unlinkat(dest, temp, 0)
             throw putBack(code == EEXIST ? RoundupError.stale(row.target) : Failed(code))
         }
+        fsync(dest) // the copy's new name; not every volume can sync a folder
         // Only the file that was checked and copied is removed.
-        var st = stat()
-        fstat(source, &st)
         Race.hook?(row.source)
-        if identity(at: folder, hidden) == identity(st) { unlinkat(folder, hidden, 0) }
+        if identity(at: folder, hidden) == identity(checked) { unlinkat(folder, hidden, 0) }
     }
 
     /// Whether a file just renamed on `volume` is still the planned one. exFAT and FAT give an empty
@@ -199,7 +209,8 @@ private struct File {
     /// Opens `name` in the source folder once, without following a symlink, and checks it is the planned file.
     private func openChecked(_ name: String) throws -> Int32 {
         // O_SYMLINK opens a symlink itself, so it is copied as a link; any other file opens as usual.
-        let fd = openat(folder, name, O_RDONLY | O_SYMLINK)
+        // O_NONBLOCK because opening a named pipe otherwise waits for a writer; it is cleared before reading.
+        let fd = openat(folder, name, O_RDONLY | O_SYMLINK | O_NONBLOCK)
         guard fd >= 0 else { throw errno == ENOENT ? RoundupError.stale(row.source) : Failed() }
         var st = stat()
         fstat(fd, &st)
@@ -207,6 +218,11 @@ private struct File {
             close(fd)
             throw RoundupError.stale(row.source)
         }
+        guard st.st_mode & S_IFMT == S_IFREG || st.st_mode & S_IFMT == S_IFLNK else {
+            close(fd)
+            throw Failed(reason: "not a regular file, so it can't be copied")
+        }
+        _ = fcntl(fd, F_SETFL, 0)
         return fd
     }
 }
@@ -240,11 +256,15 @@ private func renumbersEmptyFiles(_ fd: Int32) -> Bool {
 
 /// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
 /// volume allows it, else a full copy. Leaves nothing behind if it fails, or if the task is
-/// cancelled partway through the bytes, which throws `cancelled`.
-func copyToTemp(_ source: Int32, into dest: Int32) throws -> String {
+/// cancelled partway through the bytes, which throws `cancelled`. `sync` makes sure the bytes
+/// are on the disk, for a caller about to remove the original.
+func copyToTemp(_ source: Int32, into dest: Int32, sync: Bool = false) throws -> String {
     while true {
         let temp = tempName()
-        if fclonefileat(source, dest, temp, 0) == 0 { return temp }
+        if fclonefileat(source, dest, temp, 0) == 0 {
+            unlock(dest, temp)
+            return temp
+        }
         if errno == EEXIST { continue }
         var st = stat()
         fstat(source, &st)
@@ -265,28 +285,45 @@ func copyToTemp(_ source: Int32, into dest: Int32) throws -> String {
         let stopOnCancel: copyfile_callback_t = { _, _, _, _, _, _ in Task.isCancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE }
         let state = copyfile_state_alloc()
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(stopOnCancel, to: UnsafeRawPointer.self))
-        let copied = fcopyfile(source, out, state, copyfile_flags_t(COPYFILE_ALL)) == 0
+        var copied = fcopyfile(source, out, state, copyfile_flags_t(COPYFILE_ALL)) == 0
+        // Not every volume has F_FULLFSYNC, which also empties the drive's own cache.
+        if copied && sync { copied = fcntl(out, F_FULLFSYNC) == 0 || fsync(out) == 0 }
         let code = errno
         copyfile_state_free(state)
+        unlock(dest, temp)
         close(out)
-        if copied { return temp }
+        if copied {
+            Race.copied?()
+            return temp
+        }
         unlinkat(dest, temp, 0)
         if Task.isCancelled { throw RoundupError.cancelled }
         throw Failed(code)
     }
 }
 
+/// Copies are made unlocked: a file locked in Finder could be neither renamed into place nor removed.
+private func unlock(_ folder: Int32, _ name: String) {
+    let locks = UInt32(UF_IMMUTABLE | UF_APPEND)
+    var st = stat()
+    guard fstatat(folder, name, &st, AT_SYMLINK_NOFOLLOW) == 0, st.st_flags & locks != 0 else { return }
+    let fd = openat(folder, name, O_RDONLY | O_SYMLINK)
+    guard fd >= 0 else { return }
+    fchflags(fd, st.st_flags & ~locks)
+    close(fd)
+}
+
 private func tempName() -> String {
     ".roundup-" + String((0..<6).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
 }
 
-private func identity(_ st: stat) -> SourceIdentity {
+func identity(_ st: stat) -> SourceIdentity {
     SourceIdentity(device: st.st_dev, file: st.st_ino, size: st.st_size,
                    mtimeSeconds: st.st_mtimespec.tv_sec, mtimeNanoseconds: st.st_mtimespec.tv_nsec)
 }
 
 /// The identity of `name` in an open folder, from `lstat`; nil if it is not there.
-private func identity(at folder: Int32, _ name: String) -> SourceIdentity? {
+func identity(at folder: Int32, _ name: String) -> SourceIdentity? {
     var st = stat()
     return fstatat(folder, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ? identity(st) : nil
 }
@@ -303,7 +340,7 @@ private func prune(_ folders: Set<String>, below roots: [String]) {
     for start in folders {
         guard let root = roots.filter({ start.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) else { continue }
         var folder = start
-        while folder.hasPrefix(root + "/") {
+        while folder.hasPrefix(root + "/"), !roots.contains(folder) {
             guard let left = try? FileManager.default.contentsOfDirectory(atPath: folder),
                   left.isEmpty || left == [".DS_Store"] else { break }
             if !left.isEmpty { unlink(folder + "/.DS_Store") }

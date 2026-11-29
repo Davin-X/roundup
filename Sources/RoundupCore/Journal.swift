@@ -23,7 +23,7 @@ final class Journal {
     let path: String
     private let fd: Int32
 
-    /// Creates the journal and writes its first record, or throws `journalFailed`.
+    /// Creates the journal, locked until the run ends so undo waits for it, and writes its first record, or throws `journalFailed`.
     init(_ operation: Operation, in folder: String) throws {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
@@ -35,11 +35,11 @@ final class Journal {
         }
         var suffix = 0
         var candidate = prefix + ".journal"
-        var handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+        var handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_EXLOCK | O_APPEND | O_NOFOLLOW, 0o600)
         while handle < 0 && errno == EEXIST {
             suffix += 1
             candidate = "\(prefix)_\(String(format: "%06d", suffix)).journal"
-            handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW, 0o600)
+            handle = open(candidate, O_WRONLY | O_CREAT | O_EXCL | O_EXLOCK | O_APPEND | O_NOFOLLOW, 0o600)
         }
         guard handle >= 0 else { throw RoundupError.journalFailed(candidate) }
         path = candidate

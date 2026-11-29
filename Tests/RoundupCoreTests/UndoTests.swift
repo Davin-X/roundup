@@ -142,6 +142,10 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(run.status == 0)
     #expect(t.listing() == ["Movies", "Movies/b.mp4", "Photos", "Photos/a.jpg", "src", "src/c.txt"])
 
+    let moved = t.listing()
+    let dry = try roundup(["--undo", "--dry-run"], home: home.path)
+    #expect(dry.status == 1 && dry.err.hasPrefix("roundup: ") && t.listing() == moved)
+
     let r = try roundup(["--undo"], home: home.path)
     #expect(r.status == 0 && r.err.isEmpty, "\(r.err)")
     #expect(r.out == "moved back 2 · failed 0\n")
@@ -160,4 +164,73 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     let r = try roundup(["--undo"], home: home.path)
     #expect(r.status == 1)
     #expect(r.err == "roundup: \(a): the original path is taken; it stays at \(t.path)/dest/a.jpg\n")
+}
+
+// Undo must not read the journal of a run still writing it, or it would delete the records added later.
+@Test(arguments: [false, true]) func undoWaitsForTheRunWritingTheJournal(recordedFirst: Bool) async throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("dest/a.jpg"); t.file("dest/b.jpg")
+    var running: Journal? = try Journal(.move, in: t.folder("j"))
+    let path = running!.path
+    if recordedFirst { try running!.record(s + "a.jpg", d + "a.jpg") }
+    #expect(throws: RoundupError.lockTimeout) { try undo(path, timeout: 0.1) }
+    #expect(FileManager.default.fileExists(atPath: path))
+
+    let undoing = Task.detached { try undo(path) }
+    try await Task.sleep(for: .milliseconds(200))
+    if !recordedFirst { try running!.record(s + "a.jpg", d + "a.jpg") }
+    try running!.record(s + "b.jpg", d + "b.jpg")
+    running = nil
+    #expect(try await undoing.value.undone == 2)
+    #expect(t.listing() == ["dest", "j", "src", "src/a.jpg", "src/b.jpg"])
+}
+
+// An undo that waited for another one reads the journal the other rewrote.
+@Test func undoReadsTheJournalAnotherUndoRewrote() async throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("dest/a.jpg"); t.file("dest/b.jpg")
+    let path = journal(["move", s + "a.jpg", d + "a.jpg"], in: t.folder("j"))
+    let held = open(path, O_RDONLY | O_EXLOCK)
+    let undoing = Task.detached { try undo(path) }
+    try await Task.sleep(for: .milliseconds(200))
+    let rewritten = journal(["move", s + "b.jpg", d + "b.jpg"], in: t.folder("new"))
+    #expect(rename(rewritten, path) == 0)
+    close(held)
+    #expect(try await undoing.value.undone == 1)
+    #expect(t.listing() == ["dest", "dest/a.jpg", "j", "new", "src", "src/b.jpg"])
+}
+
+// Files that are only out of reach are not gone: they fail and stay in the journal.
+@Test(arguments: [RoundupCore.Operation.move, .copy]) func undoKeepsWhatItCannotReach(operation: RoundupCore.Operation) throws {
+    let t = Temp()
+    t.file("src/a.jpg")
+    let before = t.listing()
+    let r = Runner(selection: [t.path + "/src"], request: Request(operation, to: t.path + "/closed/dest"))
+    let outcome = try r.run(try r.plan())
+    chmod(t.path + "/closed", 0)
+    let blocked = try undo(outcome.journal)
+    chmod(t.path + "/closed", 0o755)
+    #expect(blocked.undone == 0 && blocked.gone.isEmpty && blocked.failures.count == 1)
+    #expect(try undo(outcome.journal).undone == 1)
+    #expect(t.listing() == ["closed", "closed/dest"] + before)
+
+    let pair = [t.path + "/src/b.jpg", "/Volumes/Roundup test, not connected/b.jpg"]
+    let path = journal([operation == .move ? "move" : "copy"] + pair, in: t.folder("j"))
+    let unplugged = try undo(path)
+    #expect(unplugged.gone.isEmpty && unplugged.failures.count == 1)
+    #expect(fields(path) == [operation == .move ? "move" : "copy"] + pair)
+}
+
+// On a drive that is connected, a deleted file is gone as anywhere else.
+@Test func deletedFromAConnectedDriveIsGone() throws {
+    guard let disk = RamDisk() else {
+        Issue.record("can't make a RAM disk")
+        return
+    }
+    let t = Temp()
+    let path = journal(["move", t.path + "/b.jpg", disk.path + "/b.jpg"], in: t.folder("j"))
+    let undone = try undo(path)
+    #expect(undone.gone == [disk.path + "/b.jpg"] && undone.failures.isEmpty && !FileManager.default.fileExists(atPath: path))
 }

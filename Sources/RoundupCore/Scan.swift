@@ -98,8 +98,11 @@ func splitName(_ name: String) -> (base: String, ext: String) {
 }
 
 /// Parses an `--ext` list: commas or spaces, optional leading `.` or `*.`, any case. A lone `.` means no extension.
+/// A list with no type in it throws `badTypes`.
 public func parseTypes(_ list: String) throws -> [String] {
-    try list.split(whereSeparator: { $0 == "," || $0 == " " }).map { token in
+    let tokens = list.split(whereSeparator: { $0 == "," || $0 == " " })
+    guard !tokens.isEmpty else { throw RoundupError.badTypes(list) }
+    return try tokens.map { token in
         if token == "." { return "." }
         var type = Substring(token)
         if type.hasPrefix("*") { type = type.dropFirst() }
