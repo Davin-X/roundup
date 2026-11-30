@@ -429,9 +429,10 @@ func externalDrive(format: String, sectors: Int) throws {
     let t = Temp()
     let out = Runner(selection: [src], request: Request(.move, to: t.path + "/out"))
     let left = try out.run(try out.plan())
-    #expect(left.done == 3 && left.stopped == nil && left.failures.isEmpty && listing(src).isEmpty)
+    // This pair failed once on CI (FAT32) without saying why, so it prints what the engine reported.
+    #expect(left.done == 3 && left.stopped == nil && left.failures.isEmpty && listing(src).isEmpty, "\(left) left behind: \(listing(src))")
     let returned = try undo(left.journal)
-    #expect(returned.undone == 3 && returned.failures.isEmpty && intact() && listing(t.path + "/out").isEmpty)
+    #expect(returned.undone == 3 && returned.failures.isEmpty && intact() && listing(t.path + "/out").isEmpty, "\(returned)")
     let local = t.file("local/c.jpg", "c"), localEmpty = t.file("local/d.jpg", "")
     let onto = Runner(selection: [t.path + "/local"], request: Request(.move, to: dest))
     let arrived = try onto.run(try onto.plan())

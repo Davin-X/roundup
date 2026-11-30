@@ -65,11 +65,12 @@ them, one click away.
 
 ## Finder flow
 
-A Services item adds **Roundup…** to the context menu for selected items
-(under Quick Actions), and passes them to the app as file URLs. The app accepts
-only absolute paths that exist and are readable, and ignores the rest; a
-request with no valid path opens nothing. A Finder Sync extension, which can
-put the item at the top of the menu, comes later only if testers can't find it.
+A Finder Sync extension adds **Organize with Roundup…** to the context menu for
+selected items, and sends them to the app in a `roundup://select` link. macOS
+leaves the extension off until the user turns it on. Any app can send such a
+link, so the app lists every path and asks before it adds anything. The app
+accepts only absolute paths that exist and are readable, and ignores the rest; a
+request with no valid path opens nothing.
 
 The Roundup window reads top to bottom as from → what → to:
 
