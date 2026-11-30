@@ -1,13 +1,13 @@
 <meta charset="utf-8">
-<title>Roundup — Sort files from many folders</title>
+<title>Roundup for macOS — Sort files with a live preview</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
-/* Layout: one reading column on a neutral macOS palette; the live window (from → what → to) sits beside its file trees (sources above, destination below), the state map spans below. */
+/* Layout follows the built Roundup window: settings at left, live preview at right, actions along the bottom. */
 :root {
   --paper:#f5f5f7; --ink:#1d1d1f; --muted:#6e6e73; --line:#d9d9de; --accent:#0a66d8;
   --mark:#dbe9fd; --surface:#ffffff; --chrome:#f0f0f3; --shadow:rgba(0,0,0,.08);
   --code-bg:#1d1d1f; --code-fg:#f5f5f7; --danger:#c4261d; --focus:#0a66d8;
-  --k-photos:#2f8a57; --k-videos:#2c6db3; --k-documents:#b26b12; --k-audio:#8848b0; --k-archives:#a8445f; --k-other:#6f7f77;
+  --k-photos:#2f8a57; --k-videos:#2c6db3; --k-documents:#b26b12; --k-audio:#8848b0; --k-archives:#a8445f; --k-other:#6f7f77; --k-code:#258b91; --k-apps:#8054aa;
   --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
   --body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,monospace;
@@ -15,11 +15,11 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
   --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
-  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; color-scheme:dark } }
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; --k-code:#58c8cc; --k-apps:#c29bed; color-scheme:dark } }
 :root[data-theme="dark"] {
   --paper:#111113; --ink:#f5f5f7; --muted:#a1a1a6; --line:#38383d; --accent:#4c9bff;
   --mark:#1d3a5f; --surface:#1c1c1e; --chrome:#26262a; --shadow:rgba(0,0,0,.5);
-  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; color-scheme:dark }
+  --code-bg:#0b0b0c; --code-fg:#f5f5f7; --danger:#ff6b5e; --focus:#4c9bff; --k-photos:#6fcf8f; --k-videos:#74abef; --k-documents:#e6a64a; --k-audio:#c08ae6; --k-archives:#ee8aa5; --k-other:#93a59b; --k-code:#58c8cc; --k-apps:#c29bed; color-scheme:dark }
 
 * { box-sizing:border-box }
 [hidden] { display:none !important }
@@ -44,12 +44,15 @@ mark { background:var(--mark); color:inherit; border-radius:2px; padding:0 .15em
 :focus-visible { outline:3px solid var(--focus); outline-offset:2px }
 
 /* Prototype */
-.try { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:1.6rem; align-items:start; margin-top:1.2rem }
+.try { margin-top:1.2rem }
 .win { border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 1px 2px var(--shadow),0 18px 40px -18px rgba(0,0,0,.25); min-width:0 }
-.titlebar { display:flex; align-items:center; gap:.8rem; padding:.55rem .9rem; background:var(--chrome); border-bottom:1px solid var(--line); border-radius:12px 12px 0 0; font-size:.84rem; font-weight:600 }
+.menubar { display:flex; align-items:center; gap:1.15rem; padding:.42rem .85rem; border-bottom:1px solid var(--line); font-size:.8rem; font-weight:600 }
+.menubar strong { margin-right:.15rem }
+.titlebar { display:flex; align-items:center; gap:.8rem; min-height:2.2rem; padding:.35rem .8rem; background:var(--chrome); border-bottom:1px solid var(--line); font-size:.84rem; font-weight:600 }
 .dots { display:flex; gap:6px } .dots i { width:11px; height:11px; border-radius:50%; background:var(--line) }
 .titlebar span { flex:1; text-align:center; margin-right:42px }
-.wb { padding:1rem 1.1rem 1.1rem; display:grid; gap:.85rem }
+.split-workspace { display:grid; grid-template-columns:minmax(290px,.43fr) minmax(0,1fr); min-height:420px }
+.wb { padding:1rem 1.1rem 1.1rem; display:grid; align-content:start; gap:.85rem; border-right:1px solid var(--line); max-height:620px; overflow:auto }
 .grp { display:grid; gap:.4rem }
 .grp + .grp { border-top:1px solid var(--line); padding-top:.85rem }
 .gh { display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; flex-wrap:wrap }
@@ -74,8 +77,15 @@ select:disabled, .f input:disabled, .types input:disabled + span { opacity:.55 }
 .types label b { font-weight:500 }
 .types label small { color:var(--muted); font-size:.74rem }
 .types input { accent-color:var(--accent); margin:0 }
-.kinds label { font:600 .86rem var(--body); padding:.38rem .75rem .38rem .55rem }
-.kinds label small { font:.78rem var(--mono) }
+.kinds { display:grid; gap:.15rem }
+.kind-group { border-top:1px solid var(--line); padding-top:.15rem }
+.kind-group summary { cursor:pointer; list-style:none; display:flex; align-items:center; gap:.5rem; min-height:1.8rem }
+.kind-group summary::-webkit-details-marker { display:none }
+.kind-group summary::before { content:"›"; color:var(--muted); width:.8rem; font-size:1.15rem; line-height:1 }
+.kind-group[open] summary::before { content:"⌄" }
+.kind-group summary label { display:flex; align-items:center; gap:.45rem; flex:1; cursor:pointer }
+.kind-group summary label small { margin-left:auto; color:var(--muted); font:.78rem var(--mono) }
+.kind-group .types { padding:.25rem .2rem .45rem 1.3rem }
 .exact summary { cursor:pointer; font-size:.8rem; color:var(--accent); width:max-content }
 .hint.warn { color:var(--focus) }
 .scen { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; margin-top:1rem; font-size:.88rem }
@@ -163,7 +173,7 @@ select:disabled, .f input:disabled, .types input:disabled + span { opacity:.55 }
 .f { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.6rem; align-items:center }
 .hint { font-size:.76rem; color:var(--muted) }
 .dest { font:.86rem var(--mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:.36rem .55rem; border:1px dashed var(--line); border-radius:5px }
-.pane { height:12.5rem; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--paper); font:.74rem/1.65 var(--mono); padding:.6rem .75rem }
+.pane { min-height:12.5rem; max-height:23rem; overflow:auto; border:1px solid var(--line); border-radius:5px; background:var(--paper); font:.74rem/1.65 var(--mono); padding:.6rem .75rem }
 .pane .r { display:flex; flex-wrap:wrap; gap:0 .55rem; transition:opacity .25s, color .25s }
 .pane .r .to { color:var(--muted) }
 .pane .r.done { color:var(--accent) } .pane .r.done .src::before { content:"✓ " }
@@ -173,6 +183,14 @@ select:disabled, .f input:disabled, .types input:disabled + span { opacity:.55 }
 .status { min-height:2.8em; font-size:.86rem; color:var(--muted) }
 .status.err { color:var(--danger) } .status.ok { color:var(--ink) }
 .actions { display:flex; justify-content:flex-end; align-items:center; gap:.5rem; flex-wrap:wrap }
+.footbar { display:flex; align-items:center; justify-content:space-between; gap:.7rem; border-top:1px solid var(--line); padding:.75rem 1rem; background:var(--chrome); border-radius:0 0 12px 12px }
+.foot-left { min-width:0; flex:1 }
+.preview { min-width:0; padding:1rem 1.1rem }
+.preview-head { display:flex; align-items:center; gap:.7rem; padding-bottom:.7rem; border-bottom:1px solid var(--line); margin-bottom:.8rem }
+.preview-head strong { flex:1 }
+.preview-head input { width:min(42%,14rem); font:.84rem var(--body); padding:.4rem .55rem; border:1px solid var(--line); border-radius:6px; background:var(--paper); color:var(--ink) }
+.preview-count { white-space:nowrap; color:var(--muted); font-size:.82rem }
+.footbar .seg { width:auto; min-width:150px }
 .spin { width:16px; height:16px; border:2px solid var(--line); border-top-color:var(--ink); border-radius:50%; margin-right:auto; animation:rot .8s linear infinite }
 @keyframes rot { to { transform:rotate(1turn) } }
 .btn { font:600 .86rem var(--body); padding:.42rem 1rem; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer; min-width:6.5rem }
@@ -183,6 +201,7 @@ select:disabled, .f input:disabled, .types input:disabled + span { opacity:.55 }
 .sim .btn { min-width:0; font-weight:500 }
 
 .trees { display:grid; gap:1rem; min-width:0 }
+.supporting-trees { display:none }
 .tree { border:1px solid var(--line); border-radius:8px; padding:.7rem .85rem; font:.76rem/1.72 var(--mono); overflow-x:auto; transition:box-shadow .3s }
 .tree.flash { box-shadow:0 0 0 3px var(--accent) }
 .tree > .label { display:flex; justify-content:space-between; margin-bottom:.25rem }
@@ -227,12 +246,19 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
 .foot { font:.78rem var(--mono); color:var(--muted); padding-top:1.4rem; border-top:1px solid var(--line) }
 
 @media (max-width: 900px) {
+  .split-workspace { grid-template-columns:minmax(0,1fr) }
+  .wb { border-right:0; border-bottom:1px solid var(--line); max-height:none }
   .try, .two { grid-template-columns:minmax(0,1fr) }
   .steps { grid-template-columns:repeat(2, minmax(0,1fr)) }
   .safe, .who { grid-template-columns:1fr }
 }
 @media (max-width: 480px) {
   .steps, .row2 { grid-template-columns:1fr }
+  .menubar { gap:.6rem; font-size:.72rem }
+  .preview-head { flex-wrap:wrap }
+  .preview-head input { width:100%; order:3 }
+  .footbar { flex-wrap:wrap }
+  .foot-left { flex-basis:100% }
   .titlebar span { margin-right:0 }
 }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation-duration:.01s !important } }
@@ -240,23 +266,23 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
 
 <main>
   <header class="hero">
-    <p class="kicker">New tool · proposal</p>
+    <p class="kicker">Roundup for macOS · built app</p>
     <h1>Round<em>up</em></h1>
-    <p class="lead">Files pile up across Downloads, the Desktop, camera imports and project folders. Select those folders, tick what you want (Photos, Videos, Documents), and it all lands in one tidy folder. You see every file first, nothing is ever overwritten, and Undo puts it all back.</p>
-    <div class="promises"><span>No settings to learn</span><span>See it before it happens</span><span>Never overwrites</span><span>One-click undo</span></div>
+    <p class="lead">Choose files and folders from different locations, select the file types you want, and route them to one folder or by file type. Review the live diagram and file list, then move or copy when the plan looks right. Conflicts are resolved before a run, and the previous run can be undone.</p>
+    <div class="promises"><span>Local file workflow</span><span>Preview before changes</span><span>Move or copy</span><span>Undo previous run</span></div>
   </header>
 
   <section aria-labelledby="who-h">
-    <h2 id="who-h">For anyone who just wants it tidy</h2>
+    <h2 id="who-h">A clear file-sorting workflow</h2>
     <div class="who">
-      <div><h3>Speaks plain Mac</h3><p>Photos, Videos, Documents, not file extensions. “Every folder inside”, not depth. Type a name and files are numbered. The exact types and rename tokens are one click away for those who want them.</p></div>
-      <div><h3>Nothing to lose</h3><p>Every file is shown before anything happens. Two files with the same name are both kept. Folders are only tidied if this run emptied them, and one click undoes it all.</p></div>
+      <div><h3>Controls stay understandable</h3><p>Pick a scan depth, then select Images, Videos, Documents, Audio, Code &amp; data, Archives, Apps &amp; installers, or Other / unknown. Expand a group to choose exact extensions.</p></div>
+      <div><h3>Review before you run</h3><p>The preview shows what will move or copy and where it will go. Name conflicts are visible before a run; Undo Previous Run restores moved files or sends copies to the Trash.</p></div>
     </div>
   </section>
 
   <section aria-labelledby="try-h">
-    <h2 id="try-h">Try the window</h2>
-    <p>A working model of the proposed window. It reads top to bottom: where the files come from, what to take, where it goes. Change anything and watch the files on the right.</p>
+    <h2 id="try-h">Explore the built app</h2>
+    <p>This interactive concept follows the shipped window: sources and setup on the left, the live route diagram and file preview on the right, and Move or Copy at the bottom. The demo does not simulate Leave Out, renaming one file, Quick Look or Settings; they are described below.</p>
     <div class="scen"><span id="scen-l">Example:</span>
       <div class="seg" role="radiogroup" aria-labelledby="scen-l">
         <label><input type="radio" name="scen" value="photo" checked>Photos</label>
@@ -265,87 +291,84 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
     </div>
 
     <div class="try">
-      <div>
-        <div class="win" role="region" aria-label="Roundup window prototype">
-          <div class="titlebar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span>Roundup — 4 selected</span></div>
+      <div class="win" role="region" aria-label="Roundup window prototype">
+        <div class="menubar" aria-label="Application menus"><strong>Roundup</strong><span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span></div>
+        <div class="titlebar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
+        <div class="split-workspace">
           <div class="wb">
             <div class="grp">
               <div class="gh"><span class="label">From</span><span class="count" id="fromTotal"></span></div>
+              <div class="gh"><span class="label">Selected folders and files</span><span class="btn" aria-hidden="true">＋ Add Files or Folders…</span></div>
               <ul class="from" id="from"></ul>
             </div>
 
             <div class="grp">
               <div class="row2">
                 <div class="grp" style="gap:.3rem">
-                  <label class="label" for="depth" style="color:var(--ink)">Look in</label>
+                  <label class="label" for="depth" style="color:var(--ink)">Scan depth</label>
                   <select id="depth">
-                    <option value="1">Just these folders</option>
-                    <option value="2">+ 1 folder down</option>
-                    <option value="3">+ 2 folders down</option>
-                    <option value="all" selected>Every folder inside</option>
+                    <option value="1">No subfolders</option>
+                    <option value="2">1 level down</option>
+                    <option value="3">2 levels down</option>
+                    <option value="4">3 levels down</option>
+                    <option value="all" selected>All nested folders</option>
                   </select>
-                </div>
-                <div class="grp" style="gap:.3rem">
-                  <span class="label" id="op-l" style="color:var(--ink)">Action</span>
-                  <div class="seg" role="radiogroup" aria-labelledby="op-l">
-                    <label><input type="radio" name="op" id="op-move" value="move" checked>Move</label>
-                    <label><input type="radio" name="op" id="op-copy" value="copy">Copy</label>
-                  </div>
                 </div>
               </div>
             </div>
 
             <div class="grp">
-              <span class="label" id="kinds-l" style="color:var(--ink)">What to take</span>
+              <span class="label" id="kinds-l" style="color:var(--ink)">Choose file types</span>
+              <div class="mini"><button type="button" id="allT">All</button><button type="button" id="noneT">None</button></div>
               <div class="types kinds" id="kinds" role="group" aria-labelledby="kinds-l"></div>
-              <details class="exact">
-                <summary>Choose exact file types</summary>
-                <div class="gh" style="margin:.45rem 0 .35rem"><span class="hint">Every type found, largest first.</span>
-                  <div class="mini"><button type="button" id="allT">All</button><button type="button" id="noneT">None</button></div></div>
-                <div class="types" id="types" role="group" aria-label="Exact file types"></div>
-              </details>
               <div class="count" id="typesTotal"></div>
               <div class="hint warn" id="xmpHint" hidden>Tick Other too to keep the .xmp edit files with their photos.</div>
             </div>
 
             <div class="grp">
-              <label class="label" for="tpl" style="color:var(--ink)">New name <span style="text-transform:none;letter-spacing:0;color:var(--muted)">(optional)</span></label>
-              <div class="f" style="grid-template-columns:1fr"><input id="tpl" value="" placeholder="Keep the original names" autocomplete="off" spellcheck="false" aria-describedby="tplHint"></div>
-              <span class="hint" id="tplHint"></span>
-            </div>
-
-            <div class="grp">
-              <div class="gh"><span class="label" id="to-l">To</span>
+              <div class="gh"><span class="label" id="to-l">Destination</span>
                 <div class="seg" role="radiogroup" aria-labelledby="to-l" style="width:auto">
                   <label><input type="radio" name="mode" value="one" checked>One folder</label>
-                  <label><input type="radio" name="mode" value="kind">Sort by kind</label>
+                  <label><input type="radio" name="mode" value="kind">By file type</label>
                 </div></div>
               <div class="f" id="oneDest"><div class="dest" id="dest"></div><button class="btn" id="choose" type="button">Choose…</button></div>
               <div class="kd" id="kindDests" hidden></div>
             </div>
 
-            <div class="pane" id="pane" aria-live="polite"></div>
-            <div class="status" id="status" aria-live="polite"></div>
-            <div class="actions" id="actions"></div>
+            <div class="grp">
+              <label class="label" for="tpl" style="color:var(--ink)">Rename <span style="text-transform:none;letter-spacing:0;color:var(--muted)">(optional)</span></label>
+              <div class="f" style="grid-template-columns:1fr"><input id="tpl" value="" placeholder="Keep the original names" autocomplete="off" spellcheck="false" aria-describedby="tplHint"></div>
+              <span class="hint" id="tplHint"></span>
+            </div>
+          </div>
+
+          <div class="preview">
+            <div class="preview-head"><strong>◉ &nbsp; Preview</strong><input id="filter" type="search" placeholder="Filter by name" aria-label="Filter preview by name"><span id="previewCount" class="preview-count"></span></div>
+            <div class="trees">
+              <figure class="flow">
+                <div class="label" style="display:flex;justify-content:space-between"><span>Where everything goes</span><span class="live"><i></i>live</span></div>
+                <svg id="flowSvg" role="img" aria-label=""></svg>
+                <figcaption id="flowCap"></figcaption>
+              </figure>
+              <div class="pane" id="pane" aria-live="polite"></div>
+            </div>
           </div>
         </div>
-        <div class="sim">
-          <span>Simulate:</span>
-          <button class="btn" id="extra" type="button">Camera import adds IMG_0005.JPG</button>
-          <button class="btn" id="reset" type="button">Reset demo</button>
+        <div class="footbar">
+          <div class="foot-left"><div class="status" id="status" aria-live="polite"></div></div>
+          <div class="seg" role="radiogroup" aria-label="Operation">
+            <label><input type="radio" name="op" id="op-move" value="move" checked>Move</label>
+            <label><input type="radio" name="op" id="op-copy" value="copy">Copy</label>
+          </div>
+          <div class="actions" id="actions"></div>
         </div>
       </div>
-
-      <div class="trees">
-        <figure class="flow">
-          <div class="label" style="display:flex;justify-content:space-between"><span>Where everything goes</span><span class="live"><i></i>live</span></div>
-          <svg id="flowSvg" role="img" aria-label=""></svg>
-          <figcaption id="flowCap"></figcaption>
-        </figure>
-        <div class="tree" id="srcTree"></div>
-        <div class="arrow" id="flow" aria-hidden="true">↓ move</div>
-        <div class="tree" id="dstTree"></div>
+      <div class="sim">
+        <span>Simulate:</span>
+        <button class="btn" id="extra" type="button">Camera import adds IMG_0005.JPG</button>
+        <button class="btn" id="reset" type="button">Reset demo</button>
       </div>
+      <div class="supporting-trees" aria-hidden="true"><div class="tree" id="srcTree"></div><div class="tree" id="dstTree"></div><div id="flow"></div></div>
     </div>
 
     <div class="map" aria-label="Window states">
@@ -383,9 +406,18 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
   </svg>
 
   <section aria-labelledby="dlg-h">
-    <h2 id="dlg-h">Every dialog it shows</h2>
-    <p class="lead">Nine moments, each in plain words. Sheets drop from the window's title bar, so it is always clear which window they belong to. Every one says what happened to the files and what the buttons will do.</p>
+    <h2 id="dlg-h">Menus, runs, and recovery</h2>
+    <p class="lead">The app uses the standard macOS menu bar, native file pickers, clear run confirmations, and an in-app Help window. Roundup › Settings… (⌘,) sets the theme. These examples cover the built workflow and its recovery paths.</p>
     <div class="dlgs">
+
+      <figure class="dlg">
+        <div class="scene"><div class="tb"><i></i><i></i><i></i><span>Settings</span></div>
+          <div class="sheet" style="margin-top:1.3rem;border-top:1px solid var(--line);border-radius:12px;justify-items:start;text-align:left"><h4>Theme</h4>
+            <p>◉ Same as Mac<br>○ Light<br>○ Dark</p>
+          </div>
+        </div>
+        <figcaption><strong>Settings.</strong> Same as Mac is the default. A change applies to every Roundup window at once and is remembered.</figcaption>
+      </figure>
 
       <figure class="dlg">
         <div class="scene" style="align-content:start">
@@ -393,11 +425,10 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
             <div class="muted">Open</div><div class="muted">Get Info</div><div class="muted">Rename…</div><hr>
             <div class="muted">Compress 4 Items</div><div class="muted">Duplicate</div><hr>
             <div class="muted">Tags…</div><hr>
-            <div class="muted">Quick Actions ›</div>
-            <div class="on" style="margin-left:14px">Roundup…</div>
+            <div class="on">Organize with Roundup…</div>
           </div>
         </div>
-        <figcaption><strong>Where it starts.</strong> Right-click any mix of folders and files in Finder, then Quick Actions › Roundup…</figcaption>
+        <figcaption><strong>Where it starts.</strong> Right-click any mix of folders and files in Finder, then Organize with Roundup… Roundup asks before it adds them. The menu item works after you turn it on in System Settings.</figcaption>
       </figure>
 
       <figure class="dlg">
@@ -494,13 +525,13 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
   </section>
 
   <section aria-labelledby="use-h">
-    <h2 id="use-h">Five steps, no manual</h2>
+    <h2 id="use-h">From source to sorted files</h2>
     <ol class="steps">
-      <li><h3>Right-click, Roundup…</h3><p>Select any mix of folders and files in Finder. Quick Actions › Roundup… opens the window.</p></li>
-      <li><h3>Choose where to look</h3><p>Just these folders, or every folder inside them. The counts update straight away.</p></li>
-      <li><h3>Tick what to take</h3><p>Photos, Videos, Documents. Only what's really there is listed, with counts. Exact types are one click away if you want them.</p></li>
-      <li><h3>Name it, watch the plan</h3><p>Type a name or leave it empty. The plan updates as you go: every file is listed with its final name, and clashes already show their <code>(2)</code>.</p></li>
-      <li><h3>Run, and Undo if needed</h3><p>The plan is always current, so the run button does exactly what the list shows. Undo sits next to Done afterwards.</p></li>
+      <li><h3>Add files and folders</h3><p>Use Add Files or Folders… in the window or File menu, drag files in, or right-click them in Finder and choose Organize with Roundup….</p></li>
+      <li><h3>Set scan depth and types</h3><p>Choose how many folder levels to scan. Use All, None, group checkboxes, or expand a group to select exact file types.</p></li>
+      <li><h3>Choose where files go</h3><p>Send all selected types to One folder, or pick a destination for each type with By file type.</p></li>
+      <li><h3>Rename and review</h3><p>Set an optional new name, filter the preview, expand a group to inspect files, and review the diagram before running. Click one file’s new name (or “same name”) to change it: Return saves, Esc cancels. For Quick Look, point at a file and click the eye, or right-click › Preview. To keep files where they are, right-click a file or kind and choose Leave Out. Put Back or Put All Back adds them again, and ⌘Z puts back the last ones left out.</p></li>
+      <li><h3>Move, copy, or undo</h3><p>Choose Move or Copy at the bottom. Undo Previous Run restores moved files; undoing copies sends them to the Trash.</p></li>
     </ol>
   </section>
 
@@ -517,14 +548,15 @@ ul.later { margin:.6rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:
   <section aria-labelledby="name-h">
     <div class="two">
       <div>
-        <h2 id="name-h">Depth and renaming</h2>
+        <h2 id="name-h">Scan depth and renaming</h2>
         <div class="tablewrap"><table>
           <thead><tr><th>Look in</th><th>Takes</th><th><code>--depth</code></th></tr></thead>
           <tbody>
-            <tr><td>Just these folders</td><td>Files directly inside each selected folder</td><td><code>1</code></td></tr>
-            <tr><td>+ 1 folder down</td><td>Also files one folder down</td><td><code>2</code></td></tr>
-            <tr><td>+ 2 folders down</td><td>Also files two folders down</td><td><code>3</code></td></tr>
-            <tr><td>Every folder inside</td><td>Everything</td><td>omitted</td></tr>
+            <tr><td>No subfolders</td><td>Files directly inside each selected folder</td><td><code>1</code></td></tr>
+            <tr><td>1 level down</td><td>Also files one folder down</td><td><code>2</code></td></tr>
+            <tr><td>2 levels down</td><td>Also files two folders down</td><td><code>3</code></td></tr>
+            <tr><td>3 levels down</td><td>Also files three folders down</td><td><code>4</code></td></tr>
+            <tr><td>All nested folders</td><td>Everything inside selected folders</td><td>omitted</td></tr>
           </tbody>
         </table></div>
         <div class="tablewrap"><table>
@@ -552,19 +584,18 @@ roundup --copy --depth 2 \
   ~/Downloads/Album ~/Desktop/Export
 
 roundup --undo</pre>
-        <h3 style="margin-top:1.6rem">Not in v1</h3>
+        <h3 style="margin-top:1.6rem">Outside the current app</h3>
         <ul class="later">
-          <li>Sort into folders by date or kind (<code>2026/07</code>, <code>Photos/</code>).</li>
-          <li>Keep RAW <code>.xmp</code> sidecars with their photos automatically. For now the window warns.</li>
-          <li>Filter by size or date.</li>
-          <li>Regex, metadata names, presets, folder watching.</li>
-          <li>Reordering rows, live rename preview, drag-and-drop.</li>
+          <li>Sort by date or custom folder rules.</li>
+          <li>Filter by size or modified date.</li>
+          <li>Regex and metadata-based rename rules.</li>
+          <li>Saved presets and automatic folder watching.</li>
         </ul>
       </div>
     </div>
   </section>
 
-  <p class="foot">Concept for design/roundup.md. The window above is a model; sample paths are made up.</p>
+  <p class="foot">Interactive concept aligned with the built Roundup for macOS app. Example folders and filenames are fictional.</p>
 </main>
 
 <script>
@@ -626,15 +657,17 @@ function plan(fs, roots, dest, { types, depth, op, tpl }) {
 
 // The window's groups; any other type, and "no extension", is Other. Mirrors the table in roundup.md.
 const KINDS = [
-  ['Photos', 'jpg jpeg heic heif png gif tif tiff webp dng cr2 cr3 nef arw raf orf rw2 svg'],
-  ['Videos', 'mov mp4 m4v avi mkv mts'],
+  ['Images', 'jpg jpeg jpe heic heif png gif tif tiff webp avif bmp jp2 dng cr2 cr3 nef arw raf orf rw2 svg ico icns'],
+  ['Videos', 'mov mp4 m4v avi mkv mts webm wmv mpg mpeg 3gp flv'],
   ['Documents', 'pdf doc docx pages txt rtf md key ppt pptx numbers xls xlsx csv'],
-  ['Audio', 'mp3 m4a wav aiff aif flac'],
-  ['Archives & installers', 'zip rar 7z tar gz tgz dmg pkg exe msi apk']
+  ['Audio', 'mp3 m4a wav aiff aif flac aac ogg opus wma mid midi alac'],
+  ['Code & data', 'html htm css js mjs cjs jsx ts tsx json xml yaml yml toml ini cfg conf py ipynb sql db sqlite sqlite3 sh bash zsh c h cc cpp hpp java kt swift go rs php rb pl r ps1 bat cmd log terminal'],
+  ['Archives', 'zip rar 7z tar gz tgz bz2 xz zst cab iso'],
+  ['Apps & installers', 'dmg pkg mpkg exe msi apk deb rpm appimage ipa']
 ].map(([k, l]) => [k, l.split(' ')]);
-const kindOf = t => (KINDS.find(([, l]) => l.includes(t)) || ['Other'])[0];
-const KIND_ORDER = [...KINDS.map(([k]) => k), 'Other'];
-const KIND_HOME = { Photos: '/Pictures', Videos: '/Movies', Documents: '/Documents', Audio: '/Music', 'Archives & installers': null, Other: null };
+const kindOf = t => (KINDS.find(([, l]) => l.includes(t)) || ['Other / unknown'])[0];
+const KIND_ORDER = [...KINDS.map(([k]) => k), 'Other / unknown'];
+const KIND_HOME = { Images: '/Pictures', Videos: '/Movies', Documents: '/Documents', Audio: '/Music', 'Code & data': null, Archives: null, 'Apps & installers': null, 'Other / unknown': null };
 const SCEN = {
   photo: {
     roots: ['/DCIM/100APPLE', '/DCIM/101APPLE', '/Downloads/Shared Album', '/Desktop/Camera Card'],
@@ -713,14 +746,15 @@ function render() {
   const kinds = KIND_ORDER.map(k => [k, list.filter(([t]) => kindOf(t) === k)]).filter(([, ts]) => ts.length);
   $('kinds').innerHTML = kinds.map(([k, ts]) => {
     const on = ts.filter(([t]) => !S.unticked.has(t)).length;
-    return `<label><input type="checkbox" data-k="${k}" ${on === ts.length ? 'checked' : ''} data-mixed="${on > 0 && on < ts.length}" ${editable ? '' : 'disabled'}><i class="kdot" style="background:var(--k-${k.toLowerCase()})"></i>${k}<small>${ts.reduce((s, [, n]) => s + n, 0)}</small></label>`;
+    const token = { Images: 'photos', 'Code & data': 'code', 'Apps & installers': 'apps', 'Other / unknown': 'other' }[k] || k.toLowerCase();
+    const exact = ts.map(([t, n]) => `<label><input type="checkbox" data-t="${esc(t)}" ${S.unticked.has(t) ? '' : 'checked'} ${editable ? '' : 'disabled'}><b>${esc(LABEL(t))}</b><small>${n}</small></label>`).join('');
+    return `<details class="kind-group"><summary><label><input type="checkbox" data-k="${k}" ${on === ts.length ? 'checked' : ''} data-mixed="${on > 0 && on < ts.length}" ${editable ? '' : 'disabled'}><i class="kdot" style="background:var(--k-${token})"></i>${k}<small>${ts.reduce((s, [, n]) => s + n, 0)}</small></label></summary><div class="types">${exact}</div></details>`;
   }).join('');
   $('kinds').querySelectorAll('[data-mixed="true"]').forEach(i => { i.indeterminate = true; });
-  $('types').innerHTML = list.map(([t, n]) => `<label><input type="checkbox" data-t="${esc(t)}" ${S.unticked.has(t) ? '' : 'checked'} ${editable ? '' : 'disabled'}><b>${esc(LABEL(t))}</b><small>${n}</small></label>`).join('');
   const sel = list.filter(([t]) => !S.unticked.has(t)).reduce((s, [, n]) => s + n, 0);
   $('typesTotal').textContent = `${sel} of ${total} files selected`;
   $('allT').disabled = $('noneT').disabled = !editable;
-  $('xmpHint').hidden = !(list.some(([t]) => t === 'xmp') && S.unticked.has('xmp') && list.some(([t]) => kindOf(t) === 'Photos' && !S.unticked.has(t)));
+  $('xmpHint').hidden = !(list.some(([t]) => t === 'xmp') && S.unticked.has('xmp') && list.some(([t]) => kindOf(t) === 'Images' && !S.unticked.has(t)));
   let ex = 'Leave empty to keep each name. Or type a name and files are numbered: Name-001, Name-002…';
   if ($('tpl').value.trim() && tk.length) {
     try { const r = plan(S.fs, ROOTS, destArg(), opts()).rows[0]; if (r) ex = `${base(r.src)} becomes ${r.final}, and so on.`; }
@@ -761,6 +795,11 @@ function render() {
     const into = S.plan.dests.length > 1 ? `${S.plan.dests.length} folders, grouped below` : esc(tilde(S.plan.dests[0] || S.dest)) + '/';
     pane.innerHTML = `<div class="sum" style="margin:0 0 .3rem">${verb().toLowerCase()} into ${into}</div>${lines}<div class="sum">${sum}</div>`;
   }
+
+  const filter = $('filter').value.trim().toLocaleLowerCase();
+  pane.querySelectorAll('.r').forEach(row => { row.hidden = !!filter && !row.textContent.toLocaleLowerCase().includes(filter); });
+  const movingCount = S.plan ? S.plan.rows.length : 0;
+  $('previewCount').textContent = `${movingCount} file${movingCount === 1 ? '' : 's'} to ${S.op === 'copy' ? 'copy' : 'move'}`;
 
   // Status
   let msg = STATUS[P], kind = '';
@@ -982,9 +1021,11 @@ $('actions').addEventListener('click', e => {
   if (a === 'open') { const t = $('dstTree'); t.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 900); }
   if (a === 'reset') { fresh(); invalidate(); }
 });
-$('types').addEventListener('change', e => { const t = e.target.dataset.t; if (!t) return; e.target.checked ? S.unticked.delete(t) : S.unticked.add(t); invalidate(); });
+
 $('allT').addEventListener('click', () => { S.unticked.clear(); invalidate(); });
 $('kinds').addEventListener('change', e => {
+  const t = e.target.dataset.t;
+  if (t) { e.target.checked ? S.unticked.delete(t) : S.unticked.add(t); invalidate(); return; }
   const k = e.target.dataset.k; if (!k) return;
   const ts = found().map(([t]) => t).filter(t => kindOf(t) === k);
   const all = ts.every(t => !S.unticked.has(t));
@@ -1004,6 +1045,7 @@ $('kindDests').addEventListener('click', e => {
   const cycle = [KIND_HOME[k] ? HOME + KIND_HOME[k] : null, HOME + '/Sorted/' + k];
   S.kindDest[k] = cycle[(cycle.indexOf(S.kindDest[k]) + 1) % cycle.length]; S.arrived.clear(); invalidate();
 });
+$('filter').addEventListener('input', () => render());
 $('extra').addEventListener('click', () => { S.fs.add(EXTRA); S.extra = true; render(); });
 $('reset').addEventListener('click', () => { fresh(); invalidate(); });
 
