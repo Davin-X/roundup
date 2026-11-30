@@ -77,6 +77,19 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(FileManager.default.fileExists(atPath: empty))
 }
 
+@Test func latestJournalKeepsARunCutShort() throws {
+    let t = Temp()
+    for (i, ending) in ["/b", "/b\0", "/b\0/target/b"].enumerated() {
+        let folder = t.folder("j\(i)")
+        let cut = journal(["move", "/a", "/target/a"], in: folder, ending: ending)
+        #expect((try? latestJournal(in: folder)) == cut)
+    }
+    // Cut inside its first pair, before any file was touched.
+    let folder = t.folder("none")
+    _ = journal(["move", "/a"], in: folder, ending: "/target/a")
+    #expect(throws: RoundupError.self) { try latestJournal(in: folder) }
+}
+
 @Test func sameSecondJournalsAreUniqueAndOrdered() throws {
     let t = Temp()
     // Stay near the start of a second so both creations use the same timestamp.

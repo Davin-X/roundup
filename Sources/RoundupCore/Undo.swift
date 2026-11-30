@@ -17,7 +17,7 @@ public struct Undone: Sendable {
 /// The latest journal in `folder`, or `noJournal`.
 public func latestJournal(in folder: String = journalFolder) throws -> String {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-    guard let last = names.filter({ $0.hasSuffix(".journal") && journalHasChanges(folder + "/" + $0) }).sorted().last else {
+    guard let last = names.sorted().last(where: { $0.hasSuffix(".journal") && journalHasChanges(folder + "/" + $0) }) else {
         throw RoundupError.noJournal(folder)
     }
     return folder + "/" + last
@@ -25,13 +25,16 @@ public func latestJournal(in folder: String = journalFolder) throws -> String {
 
 /// Ignore operation-only journals left by a run cancelled before its first change.
 private func journalHasChanges(_ path: String) -> Bool {
-    guard let data = FileManager.default.contents(atPath: path), !data.isEmpty else { return false }
+    guard let data = FileManager.default.contents(atPath: path), let fields = journalFields(data) else { return false }
+    return fields.count >= 3 // one whole pair; undo drops a source with no target
+}
+
+/// The operation, then the paths; nil when `data` isn't a journal.
+private func journalFields(_ data: Data) -> [Data]? {
     var fields = data.split(separator: 0, omittingEmptySubsequences: false)
-    if data.last != 0 { fields.removeLast() } // drop a field cut short by a crash
-    if fields.last?.isEmpty == true { fields.removeLast() } // trailing NUL
-    guard let operation = fields.first, operation == Data("move".utf8) || operation == Data("copy".utf8) else { return false }
-    let pairFields = fields.count - 1
-    return pairFields >= 2 && pairFields.isMultiple(of: 2)
+    fields.removeLast() // empty after the final NUL, or a field cut short by a crash
+    guard let operation = fields.first, operation == Data("move".utf8) || operation == Data("copy".utf8) else { return nil }
+    return fields
 }
 
 /// Undoes the run that wrote `journal`, last pair first, with the journal and the folders of its targets locked:
@@ -42,9 +45,8 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
     let journalLock = try lockJournal(journal, until: deadline)
     defer { close(journalLock) }
     guard let data = FileManager.default.contents(atPath: journal) else { throw RoundupError.notFound(journal) }
-    var fields = data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
-    fields.removeLast() // empty after the final NUL, or a field cut short by a crash
-    guard let first = fields.first, first == "move" || first == "copy" else { throw RoundupError.notFound(journal) }
+    guard let fields = journalFields(data)?.map({ String(decoding: $0, as: UTF8.self) }) else { throw RoundupError.notFound(journal) }
+    let first = fields[0]
     let operation: Operation = first == "move" ? .move : .copy
     let pairs = stride(from: 1, to: fields.count - 1, by: 2).map { (source: fields[$0], target: fields[$0 + 1]) }
 
