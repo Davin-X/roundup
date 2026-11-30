@@ -339,8 +339,8 @@ on file sizes:
 - **The preview pane lists every row.** It draws only the rows on screen, so
   a 10,000-row plan costs no more to show than a 20-row one.
 - All work happens in one process: no program is started per file.
-  A test times 10,000 small files and fails if scanning, planning or moving
-  gets slow. Put the numbers in the release notes.
+  A test times 10,000 small files and, run alone with `ROUNDUP_TIMING=1` (as CI
+  does), fails if scanning, planning or moving gets slow. Put the numbers in the release notes.
 
 ## CLI
 
