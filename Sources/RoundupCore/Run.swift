@@ -126,7 +126,7 @@ private struct File {
             throw Failed(code)
         }
         // Swapped in the instant before the rename: not ours, so it goes back.
-        guard isPlanned(identity(at: dest, target), on: dest) else {
+        guard isPlanned(identity(at: dest, target), on: dest, renamed: true) else {
             guard renameExclusive(dest, target, folder, name) == 0 else { throw RoundupError.notPutBack(row.target) }
             journal.cut(to: mark)
             throw RoundupError.stale(row.source)
@@ -206,15 +206,10 @@ private struct File {
         if identity(at: folder, hidden) == identity(checked) { unlinkat(folder, hidden, 0) }
     }
 
-    /// Whether a file just renamed on `volume` is still the planned one. exFAT and FAT give an empty
-    /// file a new number on every rename, so there it is matched on size and date (it has no bytes to lose).
-    private func isPlanned(_ found: SourceIdentity?, on volume: Int32) -> Bool {
-        let planned = row.identity
+    /// Whether `found` on `volume` is still the planned file; after our own rename, by the volume's rules.
+    private func isPlanned(_ found: SourceIdentity?, on volume: Int32, renamed: Bool) -> Bool {
         guard let found else { return false }
-        if found == planned { return true }
-        return planned.size == 0 && found.size == 0 && found.device == planned.device
-            && found.mtimeSeconds == planned.mtimeSeconds && found.mtimeNanoseconds == planned.mtimeNanoseconds
-            && renumbersEmptyFiles(volume)
+        return found == row.identity || renamed && isSameAfterRename(found, planned: row.identity, volume: volumeType(volume))
     }
 
     /// Opens `name` in the source folder once, without following a symlink, and checks it is the planned file.
@@ -225,7 +220,8 @@ private struct File {
         guard fd >= 0 else { throw errno == ENOENT ? RoundupError.stale(row.source) : Failed() }
         var st = stat()
         fstat(fd, &st)
-        guard isPlanned(identity(st), on: folder) else {
+        // A cross-volume move opens the file under the hidden name it has just given it; a copy renames nothing.
+        guard isPlanned(identity(st), on: folder, renamed: name != self.name) else {
             close(fd)
             throw RoundupError.stale(row.source)
         }
@@ -258,11 +254,21 @@ func renameExclusive(_ fromFolder: Int32, _ from: String, _ toFolder: Int32, _ t
     return -1
 }
 
-private func renumbersEmptyFiles(_ fd: Int32) -> Bool {
+/// Whether a renamed file is still `planned`, on a `volume` of that file system type. exFAT and FAT give
+/// an empty file a new number on every rename (it has no bytes to lose), and macOS 15's FAT driver can
+/// move any file's date on by 2 s, FAT's date step.
+func isSameAfterRename(_ found: SourceIdentity, planned: SourceIdentity, volume: String) -> Bool {
+    if found == planned { return true }
+    guard volume == "msdos" || volume == "exfat", found.device == planned.device, found.size == planned.size,
+          found.file == planned.file || planned.size == 0,
+          found.mtimeNanoseconds == planned.mtimeNanoseconds else { return false }
+    return found.mtimeSeconds == planned.mtimeSeconds || volume == "msdos" && found.mtimeSeconds == planned.mtimeSeconds + 2
+}
+
+private func volumeType(_ fd: Int32) -> String {
     var fs = statfs()
-    guard fstatfs(fd, &fs) == 0 else { return false }
-    let type = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-    return type == "exfat" || type == "msdos"
+    guard fstatfs(fd, &fs) == 0 else { return "" }
+    return withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
 }
 
 /// Copies the open `source` to a new `.roundup-XXXXXX` in the destination: a clone where the
