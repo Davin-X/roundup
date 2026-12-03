@@ -140,7 +140,7 @@ expected next step.
 | Finished | 15 files moved (one line per destination, folders tidied) | **Done**, Show in Finder, Undo |
 | Plan check failed | Your files changed since this plan | **Show New Plan**, Cancel |
 | Some failed | 13 moved, 2 couldn't be (each file with its reason) | **Done**, Show in Finder, Undo |
-| Undo of a copy | Remove the 15 copies? They go to the Trash | **Move Copies to Trash**, Cancel |
+| Undo of a copy | Remove the 15 copies? They go to the Trash; a copy that was edited, or whose original is gone, stays | **Move Copies to Trash**, Cancel |
 | Window closed during a run | Notification: 15 files moved to Pictures… | Show, Undo |
 
 Choose… opens the standard folder picker in the kind's usual home, with folders
@@ -409,10 +409,11 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
   move journals the hidden source, destination temp, and final target in order.
   Undo handles each chain as one file and cleans up an unfinished temp copy.
 - `--undo` on a move journal moves each file back with an exclusive rename. If
-  the original path is taken, that item fails and stays in the journal.
+  the original path is taken, or the file is at neither end, that item fails and
+  stays in the journal. One already back at its source is reported and dropped.
 - `--undo` on a copy journal moves each copy that is still there **to the
-  Trash**, never deletes it. Even if someone edited a copy after the run,
-  nothing is lost. A copy that is already gone is reported and dropped from the
+  Trash**, never deletes it. A copy that was edited, or whose original is gone,
+  stays where it is: it fails and stays in the journal. A copy that is already gone is reported and dropped from the
   journal. One that is only out of reach (its drive is not connected, or its
   folder can't be read) fails and stays in the journal.
 - `FileManager.trashItem` does the move, so Finder's Put Back works and no
