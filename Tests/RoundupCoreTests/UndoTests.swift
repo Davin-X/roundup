@@ -38,6 +38,35 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(!FileManager.default.fileExists(atPath: outcome.journal))
 }
 
+@Test func undoCopyKeepsAnEditedCopyAndOneWithoutItsOriginal() throws {
+    let t = Temp()
+    let a = t.file("src/a.jpg", "photo"), b = t.file("src/b.jpg", "other")
+    let r = Runner(selection: [t.path + "/src"], request: Request(.copy, to: t.path + "/dest"))
+    let outcome = try r.run(try r.plan())
+    t.file("dest/a.jpg", "PHOTO") // same size, other bytes
+    try FileManager.default.removeItem(atPath: b)
+    let undone = try undo(outcome.journal)
+    #expect(undone.undone == 0 && undone.gone.isEmpty && Set(undone.failures.map(\.source)) == [a, b])
+    #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.jpg", "src", "src/a.jpg"])
+
+    t.file("dest/a.jpg", "photo"); t.file("src/b.jpg", "other")
+    #expect(try undo(outcome.journal).undone == 2)
+    #expect(t.listing() == ["dest", "src", "src/a.jpg", "src/b.jpg"])
+}
+
+// Copies cut short: a staged temp is removed without comparing, and a file at the name never published is left.
+@Test func undoInterruptedCopy() throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("src/a.jpg", "photo"); t.file("dest/.roundup-aaaaaa", "ph"); t.file("dest/a.jpg", "theirs")
+    t.file("src/b.jpg", "photo"); t.file("dest/.roundup-bbbbbb", "ph")
+    let path = journal(["copy", s + "a.jpg", d + ".roundup-aaaaaa", d + ".roundup-aaaaaa", d + "a.jpg",
+                        s + "b.jpg", d + ".roundup-bbbbbb"], in: t.folder("j"))
+    let undone = try undo(path)
+    #expect(undone.gone.isEmpty && undone.failures.isEmpty)
+    #expect(t.listing() == ["dest", "dest/a.jpg", "j", "src", "src/a.jpg", "src/b.jpg"])
+}
+
 @Test func takenOriginalFailsAndStaysInTheJournal() throws {
     let t = Temp()
     let a = t.file("src/a.jpg"), b = t.file("src/b.jpg")
@@ -236,8 +265,8 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(fields(path) == [operation == .move ? "move" : "copy"] + pair)
 }
 
-// On a drive that is connected, a deleted file is gone as anywhere else.
-@Test func deletedFromAConnectedDriveIsGone() throws {
+// On a drive that is connected, a file at neither end is reported as missing, not as out of reach.
+@Test func missingFromAConnectedDriveStaysInTheJournal() throws {
     guard let disk = RamDisk() else {
         Issue.record("can't make a RAM disk")
         return
@@ -245,5 +274,6 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     let t = Temp()
     let path = journal(["move", t.path + "/b.jpg", disk.path + "/b.jpg"], in: t.folder("j"))
     let undone = try undo(path)
-    #expect(undone.gone == [disk.path + "/b.jpg"] && undone.failures.isEmpty && !FileManager.default.fileExists(atPath: path))
+    #expect(undone.gone.isEmpty && undone.failures.map(\.reason) == ["the moved file is missing; it was last at \(disk.path)/b.jpg"])
+    #expect(FileManager.default.fileExists(atPath: path))
 }

@@ -221,7 +221,9 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
     let outcome = try r.run(try r.plan())
     try FileManager.default.moveItem(atPath: t.path + "/Images", toPath: t.path + "/Elsewhere")
     let undone = try undo(outcome.journal)
-    #expect(undone.undone == 1 && undone.gone == [t.path + "/Images/b.png"] && undone.failures.isEmpty)
+    // Moved by someone else: at neither end, so it is kept for another try.
+    #expect(undone.undone == 1 && undone.gone.isEmpty && undone.failures.map(\.source) == [t.path + "/src/b.png"])
+    #expect(fields(outcome.journal) == ["move", t.path + "/src/b.png", t.path + "/Images/b.png"])
     #expect(t.listing() == ["Elsewhere", "Elsewhere/b.png", "Photos", "src", "src/a.jpg"] && FileManager.default.fileExists(atPath: a))
 }
 
@@ -475,8 +477,9 @@ func cancelDuringALargeCopy(operation: RoundupCore.Operation) async throws {
         return try copyToTempCancelled(copied, into: folder)
     }.value
     #expect(halted && t.listing() == ["src"])
+    t.file("src/" + backName(copied), "left by a killed undo")
     let undone = try undo(moved.journal)
-    #expect(undone.undone == 1 && FileManager.default.contents(atPath: source) == big)
+    #expect(undone.undone == 1 && FileManager.default.contents(atPath: source) == big && t.listing() == ["src", "src/big.mov"])
 }
 
 /// Whether the copy an undo makes across volumes stops with `cancelled` when its task is.

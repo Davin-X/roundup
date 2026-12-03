@@ -15,7 +15,7 @@ This repository contains the `roundup` command-line tool and `RoundupCore`, the 
 
 - Preview the plan with `--dry-run`. Pass its code to `--plan` to require the same plan when you run the transfer.
 - Existing names are handled by adding a numeric suffix. See the [filesystem limitations](design/hardening.md#2-external-and-exfat-drives) for exFAT and FAT.
-- Use `--undo` to restore moved files or send copies to Trash.
+- Use `--undo` to restore moved files or send unedited copies to Trash.
 
 ## Recover an interrupted run
 

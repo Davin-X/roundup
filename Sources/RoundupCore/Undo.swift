@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -25,7 +26,9 @@ public func latestJournal(in folder: String = journalFolder) throws -> String {
 
 /// Ignore operation-only journals left by a run cancelled before its first change.
 private func journalHasChanges(_ path: String) -> Bool {
-    guard let data = FileManager.default.contents(atPath: path), let fields = journalFields(data) else { return false }
+    // Only the start is read: the app asks at launch, and a journal can be large. Room for the longest first pair.
+    guard let file = FileHandle(forReadingAtPath: path), let data = try? file.read(upToCount: 64 * 1024),
+          let fields = journalFields(data) else { return false }
     return fields.count >= 3 // one whole pair; undo drops a source with no target
 }
 
@@ -38,7 +41,8 @@ private func journalFields(_ data: Data) -> [Data]? {
 }
 
 /// Undoes the run that wrote `journal`, last pair first, with the journal and the folders of its targets locked:
-/// a move goes back with an exclusive rename, recreating missing folders; a copy goes to the Trash.
+/// a move goes back with an exclusive rename, recreating missing folders; a copy goes to the Trash
+/// only while its original still holds the same bytes.
 /// Then rewrites the journal to hold only the failures, or removes it when nothing failed.
 public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
     let deadline = Date().addingTimeInterval(timeout)
@@ -74,9 +78,26 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
         let stagedTemp = operation == .copy && i + 1 < pairs.count && pairs[i + 1].source == target
         do {
             if operation == .copy {
-                try trash(target)
-                result.undone += 1
-                if i > 0 && pairs[i - 1].target == source { i -= 1 } // skip the staged temp after removing the final copy
+                let published = i > 0 && pairs[i - 1].target == source
+                if isStaged(target) {
+                    try trash(target) // unfinished: nobody has seen it, so there is nothing to compare
+                } else if try published && exists(source) {
+                    // The final rename never happened, so whatever is at `target` isn't ours. The staged copy is next.
+                } else {
+                    guard try exists(target) else { throw Gone() }
+                    let original = published ? pairs[i - 1].source : source
+                    // shortcut: an edit between this compare and the move to the Trash goes with it, where it can be put back.
+                    guard try exists(original), try sameContents(original, target) else {
+                        throw Failed(reason: "the copy changed or its original is gone; it stays at \(target)")
+                    }
+                    try trash(target)
+                    result.undone += 1
+                    if published { i -= 1 } // skip the staged temp after removing the final copy
+                }
+            } else if try pairs[chainStart(pairs, i)...i].allSatisfy({ try !exists($0.target) })
+                        && !exists(pairs[chainStart(pairs, i)].source) {
+                // At none of its names: perhaps a renamed folder, so the whole chain is kept.
+                throw Failed(reason: "the moved file is missing; it was last at \(target)")
             } else if hiddenHalf, i > 1, pairs[i - 2].target == pairs[i - 1].source,
                       try exists(target), try !exists(source) {
                 // The staged copy has already been published. Keep its final name if undo fails.
@@ -86,17 +107,14 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
                 try moveBack(target, to: source, hiddenHalf: hiddenHalf)
                 result.undone += hiddenHalf ? 0 : 1
             }
-        } catch RoundupError.cancelled { // partway through copying one back across volumes
+        } catch RoundupError.cancelled { // partway through comparing a copy, or copying one back across volumes
             result.cancelled = true
             kept += pairs[...i].reversed()
             break
         } catch is Gone {
-            if !hiddenHalf && !stagedTemp { result.gone.append(target) }
+            if !hiddenHalf && !stagedTemp && !(operation == .copy && isStaged(target)) { result.gone.append(target) }
         } catch let failed as Failed {
-            var first = i
-            while first > 0 && pairs[first - 1].target == pairs[first].source {
-                first -= 1
-            }
+            let first = chainStart(pairs, i)
             result.failures.append(Failure(source: pairs[first].source, reason: failed.reason))
             kept += pairs[first...i].reversed()
             i = first
@@ -117,6 +135,53 @@ public func undo(_ journal: String, timeout: Double = 30) throws -> Undone {
         }
     }
     return result
+}
+
+/// The first pair of the chain of steps for one file that ends at `i`.
+private func chainStart(_ pairs: [(source: String, target: String)], _ i: Int) -> Int {
+    var first = i
+    while first > 0 && pairs[first - 1].target == pairs[first].source { first -= 1 }
+    return first
+}
+
+/// Whether `path` is a staged copy's temporary name, as `tempName` makes them.
+private func isStaged(_ path: String) -> Bool {
+    let name = (path as NSString).lastPathComponent
+    return name.hasPrefix(".roundup-") && name.utf8.count == 15
+}
+
+/// Whether `copy` still holds what `original` does: a link's destination, or a file's bytes.
+private func sameContents(_ original: String, _ copy: String) throws -> Bool {
+    var a = stat(), b = stat()
+    guard lstat(original, &a) == 0, lstat(copy, &b) == 0 else { throw Failed() }
+    guard a.st_mode & S_IFMT == b.st_mode & S_IFMT else { return false }
+    do {
+        if a.st_mode & S_IFMT == S_IFLNK {
+            let links = FileManager.default
+            return try links.destinationOfSymbolicLink(atPath: original) == links.destinationOfSymbolicLink(atPath: copy)
+        }
+        guard a.st_mode & S_IFMT == S_IFREG, a.st_size == b.st_size else { return false }
+        let first = try FileHandle(forReadingFrom: URL(fileURLWithPath: original))
+        let second = try FileHandle(forReadingFrom: URL(fileURLWithPath: copy))
+        var same = true, more = true
+        while same && more {
+            if Task.isCancelled { throw RoundupError.cancelled }
+            try autoreleasepool {
+                let x = try first.read(upToCount: 1 << 20) ?? Data(), y = try second.read(upToCount: 1 << 20) ?? Data()
+                same = x == y
+                more = !x.isEmpty
+            }
+        }
+        return same
+    } catch RoundupError.cancelled { throw RoundupError.cancelled } catch {
+        throw Failed(reason: error.localizedDescription)
+    }
+}
+
+/// The name a file is copied back under. Fixed per target, so undoing again clears what a killed undo left.
+// shortcut: the partial file stays until then; journal the copy back if abandoned undos matter.
+func backName(_ target: String) -> String {
+    ".roundup-" + SHA256.hash(data: Data(target.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() + ".partial"
 }
 
 /// Waits for the run writing `journal`, or another undo of it, to end; closing the handle releases the lock.
@@ -183,7 +248,9 @@ private func moveBack(_ target: String, to source: String, hiddenHalf: Bool) thr
     defer { close(folder) }
     var opened = stat()
     fstat(file, &opened)
-    let temp = try copyToTemp(file, into: folder, sync: true)
+    let temp = backName(target)
+    unlinkat(folder, temp, 0)
+    _ = try copyToTemp(file, into: folder, name: temp, sync: true)
     let changed = Failed(reason: "it changed while it was being moved back; it stays at \(target)")
     guard identity(at: AT_FDCWD, target) == identity(opened) else {
         unlinkat(folder, temp, 0)
