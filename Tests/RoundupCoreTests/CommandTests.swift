@@ -70,6 +70,16 @@ func roundup(_ args: String...) throws -> (status: Int32, out: String, err: Stri
     #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.png", "src"])
 }
 
+@Test func commandStalePlanWithNothingLeft() throws {
+    let t = Temp(), home = Temp()
+    t.file("src/a.jpg")
+    let args = ["--to", t.path + "/dest", t.path + "/src"]
+    let code = String(try roundup(args + ["--dry-run"]).out.suffix(17).prefix(16))
+    try FileManager.default.removeItem(atPath: t.path + "/src/a.jpg")
+    let refused = try roundup(args + ["--plan", code], home: home.path)
+    #expect(refused.status == 1 && refused.err == "roundup: plan changed\n")
+}
+
 /// Runs the built `roundup` binary, which sits next to the test bundle. `home` keeps its journals and locks
 /// out of the user's own Application Support.
 func roundup(_ args: [String], home: String? = nil) throws -> (status: Int32, out: String, err: String) {

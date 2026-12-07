@@ -19,7 +19,7 @@ This repository contains the `roundup` command-line tool and `RoundupCore`, the 
 
 ## Recover an interrupted run
 
-A run records its changes in `~/Library/Application Support/Roundup/`. After stopping or force quitting, use `--undo` for the latest journal or pass the specific journal path. Undo can recover a hidden original from an interrupted cross-volume move and handle staged copies recorded in the journal. Reconnect any involved external drives first. If an original path is occupied, Roundup reports the conflict and keeps the failed item in the journal for retry.
+A run records its changes in `~/Library/Application Support/Roundup/`. After stopping or force quitting, use `--undo` for the latest journal or pass the specific journal path. Undo can recover a hidden original from an interrupted cross-volume move and handle staged copies recorded in the journal. Undo leaves entries from an older version that it cannot check; look at those files, then add `--anyway`. Reconnect any involved external drives first. If an original path is occupied, Roundup reports the conflict and keeps the failed item in the journal for retry.
 
 ## Quick start
 
@@ -70,6 +70,7 @@ roundup ~/Downloads --types
 | `--types` | List the types found, as count and type |
 | `--keep` | Keep the folders a move empties |
 | `--undo [JOURNAL]` | Undo the latest run, or a given one |
+| `--anyway` | With `--undo`: also undo what an older version recorded and undo can't check |
 
 ## Kinds
 

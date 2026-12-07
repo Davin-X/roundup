@@ -3,9 +3,13 @@
 ///
 /// Format: a sequence of fields, each a byte string ended by one NUL byte (a path can hold any
 /// byte but NUL, newlines included).
-/// - The first field is `move` or `copy`.
-/// - Then pairs: a source path, then a target path. Each pair is written before its change is made.
-///   Undo puts each pair's target back at its source, last pair first.
+/// - The first field is `move-id` or `copy-2`. `move` and `copy` come from older versions: undo leaves
+///   their moves, and a lone `.roundup-XXXXXX` target of theirs, unless told to undo them anyway.
+/// - Then records: a source path, then a target path. Each is written before its change is made.
+///   Undo puts each record's target back at its source, last record first.
+/// - A `move-id` record has a third field. It is empty for a step through a hidden or staged name; for
+///   the step that publishes the final name it is the moved file's `number size mtime_s mtime_ns volume-uuid` (`-` for a volume without one),
+///   and undo leaves a file there that no longer matches.
 /// - A copy writes `source → .roundup-XXXXXX` before creating its staged copy, then
 ///   `.roundup-XXXXXX → target` before its final rename. Undo trashes the staged file if interrupted,
 ///   or the final copy if complete.
@@ -14,7 +18,7 @@
 ///   Undoing the chain in reverse restores the original, including after interruption.
 /// - A pair whose change did not happen is cut off the end again, so the journal holds only
 ///   planned files that were acted on. If that cut fails, undo finds the target missing and reports it.
-/// - Reading a journal cut short by a crash: drop a last field with no NUL, and a source with no target.
+/// - Reading a journal cut short by a crash: drop a last field with no NUL, and an incomplete record.
 import Darwin
 import Foundation
 
@@ -25,6 +29,7 @@ public let journalFolder = FileManager.default.urls(for: .applicationSupportDire
 final class Journal {
     let path: String
     private let fd: Int32
+    private let isMove: Bool
 
     /// Creates the journal, locked until the run ends so undo waits for it, and writes its first record, or throws `journalFailed`.
     init(_ operation: Operation, in folder: String) throws {
@@ -47,7 +52,8 @@ final class Journal {
         guard handle >= 0 else { throw RoundupError.journalFailed(candidate) }
         path = candidate
         fd = handle
-        do { try write([operation == .move ? "move" : "copy"]) } catch {
+        isMove = operation == .move
+        do { try write([isMove ? "move-id" : "copy-2"]) } catch {
             close(fd)
             unlink(path)
             throw error
@@ -59,10 +65,12 @@ final class Journal {
         close(fd)
     }
 
-    /// Appends a source/target pair and returns the journal's length before it, for `cut(to:)`.
-    @discardableResult func record(_ source: String, _ target: String) throws -> off_t {
+    /// Appends a record and returns the journal's length before it, for `cut(to:)`.
+    /// `moved` is given for the step that publishes a moved file's final name.
+    @discardableResult func record(_ source: String, _ target: String, moved: SourceIdentity? = nil) throws -> off_t {
         let before = lseek(fd, 0, SEEK_END)
-        try write([source, target])
+        let id = moved.map { "\($0.file) \($0.size) \($0.mtimeSeconds) \($0.mtimeNanoseconds) \(volumeUUID((target as NSString).deletingLastPathComponent))" } ?? ""
+        try write(isMove ? [source, target, id] : [source, target])
         guard fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0 else { throw RoundupError.journalFailed(path) }
         return before
     }

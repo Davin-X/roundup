@@ -22,6 +22,12 @@ func fields(_ journal: String) -> [String] {
     return Array(text.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init))
 }
 
+/// A move journal without each record's identity, which differs from run to run.
+func paths(_ journal: String) -> [String] {
+    let all = fields(journal)
+    return all.first == "move-id" ? all.enumerated().filter { $0.offset == 0 || $0.offset % 3 != 0 }.map(\.element) : all
+}
+
 func mtime(_ path: String) -> Int {
     var st = stat()
     lstat(path, &st)
@@ -39,7 +45,7 @@ func mtime(_ path: String) -> Int {
     #expect(t.listing() == ["dest", "dest/a\nnewline.jpg", "dest/b.jpg", "dest/c.jpg", "dest/d.jpg",
                             "src", "src/empty", "src/kept", "src/kept/note.txt"])
     let d = t.path + "/dest/"
-    #expect(fields(outcome.journal) == ["move", a, d + "a\nnewline.jpg", t.path + "/src/kept/d.jpg", d + "d.jpg",
+    #expect(paths(outcome.journal) == ["move-id", a, d + "a\nnewline.jpg", t.path + "/src/kept/d.jpg", d + "d.jpg",
                                         b, d + "b.jpg", c, d + "c.jpg"])
 }
 
@@ -161,7 +167,7 @@ func mtime(_ path: String) -> Int {
         if row.source.hasSuffix("b.jpg") { t.file("dest/b.jpg", "someone else's") }
     }
     #expect(outcome.stopped == .stale(t.path + "/dest/b.jpg") && outcome.done == 1)
-    #expect(fields(outcome.journal) == ["move", a, t.path + "/dest/a.jpg"])
+    #expect(paths(outcome.journal) == ["move-id", a, t.path + "/dest/a.jpg"])
     #expect(t.listing() == ["dest", "dest/a.jpg", "dest/b.jpg", "src", "src/b.jpg", "src/c.jpg"])
 }
 
@@ -174,6 +180,6 @@ func mtime(_ path: String) -> Int {
         t.file("src/a.jpg", "swapped")
     }
     #expect(outcome.stopped == .stale(t.path + "/src/a.jpg") && outcome.done == 0)
-    #expect(fields(outcome.journal) == ["copy"])
+    #expect(fields(outcome.journal) == ["copy-2"])
     #expect(t.listing() == ["dest", "src", "src/a.jpg"])
 }

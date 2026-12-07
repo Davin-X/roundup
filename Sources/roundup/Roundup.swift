@@ -17,6 +17,7 @@ struct Roundup: AsyncParsableCommand {
     @Option(name: .customLong("plan"), help: "The plan code a dry run printed: refuse if the files changed since.") var expected: String?
     @Flag(help: "Keep the folders a move empties.") var keep = false
     @Flag(help: "Undo the latest run, or the run whose journal is given.") var undo = false
+    @Flag(help: "With --undo: also undo what an older version recorded and undo can't check.") var anyway = false
     @Argument(help: "Folders and files to gather from; with --undo, at most one journal.") var items: [String] = []
 
     func run() async throws {
@@ -40,14 +41,20 @@ struct Roundup: AsyncParsableCommand {
         if undo {
             if dryRun { throw fail("--undo can't be used with --dry-run") }
             guard items.count <= 1 else { throw fail("--undo takes at most one journal") }
-            let undone = try RoundupCore.undo(items.first.map(expand) ?? latestJournal())
+            let journal = try items.first.map(expand) ?? latestJournal() // resolved once: the next latest is another run
+            let unchecked = !anyway && undoNeedsConfirmation(journal)
+            let undone = try RoundupCore.undo(journal, unverified: anyway)
             for target in undone.gone { warn("\(target): already gone") }
             for failure in undone.failures { warn("\(failure.source): \(failure.reason)") }
             print("\(undone.operation == .move ? "moved back" : "copies in the Trash") \(undone.undone) · failed \(undone.failures.count)")
+            if unchecked && !undone.failures.isEmpty {
+                warn("check those files, then run: roundup --undo --anyway '\(journal)'")
+            }
             if undone.cancelled { throw ExitCode(130) }
             if !undone.failures.isEmpty { throw ExitCode.failure }
             return
         }
+        if anyway { throw fail("--anyway is only for --undo") }
         guard !items.isEmpty else { throw fail("choose the folders or files to gather from") }
         if items.contains("") { throw fail("an item to gather from is empty") } // an empty path would mean the current folder
         if to == "" { throw fail("--to is empty") }
@@ -88,6 +95,8 @@ struct Roundup: AsyncParsableCommand {
         guard request.to != nil || !request.routes.isEmpty else { throw fail("choose a destination with --to or --route") }
 
         let planned = try RoundupCore.plan(found, request)
+        // Before the empty plan: files that have all gone are a changed plan too.
+        if !dryRun, let expected, expected != planned.fingerprint { throw RoundupError.planChanged }
         if planned.rows.isEmpty {
             print("nothing to move")
             return
@@ -98,11 +107,12 @@ struct Roundup: AsyncParsableCommand {
             print("plan: \(planned.fingerprint)")
             return
         }
-        if let expected, expected != planned.fingerprint { throw RoundupError.planChanged }
 
         let outcome = try RoundupCore.run(planned, selection: items, depth: levels, request: request, keep: keep)
         for failure in outcome.failures { warn("\(failure.source): \(failure.reason)") }
-        if let stopped = outcome.stopped, stopped != .cancelled { warn(describe(stopped)) }
+        if case .journalFailed(let path) = outcome.stopped, outcome.done > 0 {
+            warn("can't write the undo journal \(path); stopped after \(outcome.done) \(outcome.done == 1 ? "file" : "files"), which --undo can reverse")
+        } else if let stopped = outcome.stopped, stopped != .cancelled { warn(describe(stopped)) }
         print("journal: \(outcome.journal)")
         print("\(copy ? "copied" : "moved") \(outcome.done) · renamed \(outcome.renamed) · skipped \(outcome.skipped) · failed \(outcome.failures.count)")
         if outcome.stopped == .cancelled { throw ExitCode(130) }

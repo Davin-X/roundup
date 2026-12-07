@@ -96,7 +96,7 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
 
     let outcome = try r.run(plan)
     #expect(outcome.done == 4 && outcome.stopped == nil)
-    #expect(bytes(fields(outcome.journal)) == bytes(["move"] + zip(sources, targets).flatMap { [$0, $1] }))
+    #expect(bytes(paths(outcome.journal)) == bytes(["move-id"] + zip(sources, targets).flatMap { [$0, $1] }))
     #expect(bytes(t.listing()) == bytes(["dest"] + targets.map { String($0.dropFirst(t.path.count + 1)) }.sorted() + ["src"]))
     #expect(contents(targets[0]) == "nfc" && contents(targets[2]) == "nfd")
 
@@ -132,7 +132,7 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
         rawFile(b, "impostor")
     }) { try r.run(plan) }
     #expect(outcome.stopped == .stale(b) && outcome.done == 1)
-    #expect(fields(outcome.journal) == ["move", a, t.path + "/dest/a.jpg"])
+    #expect(paths(outcome.journal) == ["move-id", a, t.path + "/dest/a.jpg"])
     #expect(t.listing() == ["dest", "dest/a.jpg", "src", "src/b.jpg", "src/b.jpg.aside"])
     #expect(contents(b) == "impostor" && contents(b + ".aside") == "planned")
 }
@@ -166,10 +166,10 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
         #expect(outcome.stopped == .stale(d + "b.jpg") && outcome.done == 1, "\(operation)")
         let entries = fields(outcome.journal)
         if operation == .move {
-            #expect(entries == ["move", a, d + "a.jpg"])
+            #expect(paths(outcome.journal) == ["move-id", a, d + "a.jpg"])
         } else {
             try #require(entries.count == 5)
-            #expect(entries == ["copy", a, entries[2], entries[2], d + "a.jpg"])
+            #expect(entries == ["copy-2", a, entries[2], entries[2], d + "a.jpg"])
             #expect(entries[2].hasPrefix(d + ".roundup-"))
         }
         #expect(contents(d + "b.jpg") == "theirs" && contents(b) == "ours")
@@ -223,7 +223,7 @@ func everyFileIsBack(_ sources: [String]) -> Bool {
     let undone = try undo(outcome.journal)
     // Moved by someone else: at neither end, so it is kept for another try.
     #expect(undone.undone == 1 && undone.gone.isEmpty && undone.failures.map(\.source) == [t.path + "/src/b.png"])
-    #expect(fields(outcome.journal) == ["move", t.path + "/src/b.png", t.path + "/Images/b.png"])
+    #expect(paths(outcome.journal) == ["move-id", t.path + "/src/b.png", t.path + "/Images/b.png"])
     #expect(t.listing() == ["Elsewhere", "Elsewhere/b.png", "Photos", "src", "src/a.jpg"] && FileManager.default.fileExists(atPath: a))
 }
 
@@ -290,7 +290,7 @@ final class RamDisk {
     #expect(outcome.done == 2 && outcome.stopped == nil && outcome.failures.isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: src).isEmpty) // no hidden name left, sub pruned
     #expect(contents(d + "a.jpg") == "a" && contents(d + "b.jpg") == "b")
-    #expect(fields(outcome.journal).count == 13) // three pairs per file
+    #expect(fields(outcome.journal).count == 19) // three records per file
 
     let undone = try undo(outcome.journal)
     #expect(undone.undone == 2 && undone.failures.isEmpty && undone.gone.isEmpty)
@@ -313,6 +313,24 @@ final class RamDisk {
     #expect(left.count == 2 && left.contains("c.jpg.aside") && contents(src + "/" + left.first { $0.hasPrefix(".roundup-") }!) == "impostor")
 }
 
+// Undo after a move to another volume refuses a file put in the moved one's place, even with the same bytes.
+@Test func undoLeavesAReplacementOnAnotherVolume() throws {
+    guard let disk = RamDisk() else {
+        Issue.record("can't make a RAM disk")
+        return
+    }
+    let t = Temp()
+    let a = t.file("src/a.txt", "photo"), moved = disk.path + "/dest/a.txt"
+    let r = Runner(selection: [t.path + "/src"], request: Request(.move, to: disk.path + "/dest"))
+    let outcome = try r.run(try r.plan())
+    #expect(outcome.done == 1)
+    rename(moved, moved + ".aside") // kept, so its file number isn't given to the replacement
+    rawFile(moved, "photo")
+    let undone = try undo(outcome.journal)
+    #expect(undone.undone == 0 && undone.failures.map(\.source) == [a])
+    #expect(contents(moved) == "photo" && !FileManager.default.fileExists(atPath: a))
+}
+
 // The original written to while it is copied across volumes, by a run and then by its undo: the edit is kept.
 @Test func editedDuringACrossVolumeCopy() throws {
     guard let disk = RamDisk() else {
@@ -327,7 +345,7 @@ final class RamDisk {
     let editor = open(a, O_WRONLY)
     defer { close(editor) }
     let stopped = try Race.$copied.withValue({ write("edited", to: editor) }) { try r.run(plan) }
-    #expect(stopped.done == 0 && stopped.stopped == .stale(a) && fields(stopped.journal) == ["move"])
+    #expect(stopped.done == 0 && stopped.stopped == .stale(a) && fields(stopped.journal) == ["move-id"])
     #expect(contents(a) == "edited" && t.listing() == ["src", "src/a.txt"])
     #expect(try FileManager.default.contentsOfDirectory(atPath: disk.path + "/dest").isEmpty)
 
@@ -465,7 +483,7 @@ func cancelDuringALargeCopy(operation: RoundupCore.Operation) async throws {
     #expect(stopped.stopped == .cancelled && stopped.done == 0 && stopped.failures.isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: disk.path + "/dest").isEmpty)
     #expect(t.listing() == ["src", "src/big.mov"] && FileManager.default.contents(atPath: source) == big)
-    #expect(fields(stopped.journal) == [operation == .move ? "move" : "copy"])
+    #expect(fields(stopped.journal) == [operation == .move ? "move-id" : "copy-2"])
 
     guard operation == .move else { return }
     unlink(stopped.journal) // journals are named by the second: the next run may come within it

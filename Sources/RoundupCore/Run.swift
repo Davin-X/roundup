@@ -116,7 +116,7 @@ private struct File {
 
     func move() throws {
         guard identity(at: folder, name) == row.identity else { throw RoundupError.stale(row.source) }
-        let mark = try journal.record(row.source, row.target)
+        let mark = try journal.record(row.source, row.target, moved: row.identity)
         Race.hook?(row.source)
         guard renameExclusive(folder, name, dest, target) == 0 else {
             let code = errno
@@ -191,7 +191,7 @@ private struct File {
             unlinkat(dest, temp, 0)
             throw putBack(RoundupError.stale(row.source))
         }
-        do { try journal.record(tempPath, row.target) } catch {
+        do { try journal.record(tempPath, row.target, moved: identity(at: dest, temp)) } catch {
             unlinkat(dest, temp, 0)
             throw putBack(error)
         }

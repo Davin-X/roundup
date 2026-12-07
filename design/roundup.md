@@ -348,7 +348,7 @@ on file sizes:
 roundup [--copy] [--depth N] [--ext LIST | --route LIST=DIR ...] \
            [--rename TEMPLATE] [--to DIR] [--dry-run] [--plan HASH] [--keep] [--notify] ITEM...
 roundup --types [--depth N] ITEM...
-roundup --undo [JOURNAL]
+roundup --undo [--anyway] [JOURNAL]
 ```
 
 ```sh
@@ -401,16 +401,25 @@ roundup --route jpg,jpeg,heic,png=~/Pictures \
 
 - One journal per run, in `~/Library/Application Support/Roundup/`.
   `--undo` with no argument takes the latest. `--undo` with `--dry-run` is an error.
-- A journal starts with one record, `move` or `copy`, then source/target
-  pairs. A run can have several destinations, so none is stored. Each
-  target's folder is its destination.
+- A journal starts with one record, `move-id` or `copy-2`, then source/target
+  pairs for a copy, and source/target/identity triples for a move. A run can
+  have several destinations, so none is stored. Each target's folder is its
+  destination. The identity (file number, size, time, volume) is set only on the
+  step that gives a file its final name.
+- Older versions wrote `move` and `copy`. Undo can't check a `move` journal's
+  files, or tell a lone `.roundup-XXXXXX` copy target from a user's file of that
+  name, so it keeps those entries and reports them. `--undo --anyway`, or
+  **Undo Anyway** in the app, undoes them as recorded.
 - A copy journals its source to a destination temp name before copying, then
   journals that temp name to the final target before renaming it. A cross-volume
   move journals the hidden source, destination temp, and final target in order.
   Undo handles each chain as one file and cleans up an unfinished temp copy.
+  A step is staging or final by its place in the chain, not by its name.
 - `--undo` on a move journal moves each file back with an exclusive rename. If
   the original path is taken, or the file is at neither end, that item fails and
   stays in the journal. One already back at its source is reported and dropped.
+  A file at the target that does not match the recorded identity stays there,
+  and its entry stays in the journal.
 - `--undo` on a copy journal moves each copy that is still there **to the
   Trash**, never deletes it. A copy that was edited, or whose original is gone,
   stays where it is: it fails and stays in the journal. A copy that is already gone is reported and dropped from the

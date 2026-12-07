@@ -60,7 +60,7 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     let s = t.path + "/src/", d = t.path + "/dest/"
     t.file("src/a.jpg", "photo"); t.file("dest/.roundup-aaaaaa", "ph"); t.file("dest/a.jpg", "theirs")
     t.file("src/b.jpg", "photo"); t.file("dest/.roundup-bbbbbb", "ph")
-    let path = journal(["copy", s + "a.jpg", d + ".roundup-aaaaaa", d + ".roundup-aaaaaa", d + "a.jpg",
+    let path = journal(["copy-2", s + "a.jpg", d + ".roundup-aaaaaa", d + ".roundup-aaaaaa", d + "a.jpg",
                         s + "b.jpg", d + ".roundup-bbbbbb"], in: t.folder("j"))
     let undone = try undo(path)
     #expect(undone.gone.isEmpty && undone.failures.isEmpty)
@@ -77,7 +77,7 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     #expect(undone.undone == 1 && undone.failures.map(\.source) == [a])
     #expect(t.listing() == ["dest", "dest/a.jpg", "src", "src/a.jpg", "src/b.jpg"])
     #expect(FileManager.default.contents(atPath: a) == Data("new".utf8))
-    #expect(fields(outcome.journal) == ["move", a, t.path + "/dest/a.jpg"])
+    #expect(paths(outcome.journal) == ["move-id", a, t.path + "/dest/a.jpg"])
 
     try FileManager.default.removeItem(atPath: a)
     #expect(try undo(outcome.journal).undone == 1)
@@ -90,9 +90,9 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     let s = t.path + "/src/", d = t.path + "/dest/"
     // An unpaired source, then a last field with no NUL.
     let unpaired = journal(["move", s + "a.jpg", d + "a.jpg", s + "b.jpg"], in: t.folder("j1"))
-    #expect(try undo(unpaired).undone == 1)
+    #expect(try undo(unpaired, unverified: true).undone == 1)
     let cut = journal(["move", s + "c.jpg", d + "c.jpg"], in: t.folder("j2"), ending: s + "b.jpg\0" + d + "b.j")
-    #expect(try undo(cut).undone == 1)
+    #expect(try undo(cut, unverified: true).undone == 1)
     #expect(t.listing() == ["dest", "dest/b.jpg", "j1", "j2", "src", "src/a.jpg", "src/c.jpg"])
 }
 
@@ -167,11 +167,101 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     t.file("dest/b.jpg", "moved")
     let path = journal(["move", s + "a.jpg", s + ".roundup-aaaaaa", s + ".roundup-aaaaaa", d + "a.jpg",
                         s + "b.jpg", s + ".roundup-bbbbbb", s + ".roundup-bbbbbb", d + "b.jpg"], in: t.folder("j"))
-    let undone = try undo(path)
+    let undone = try undo(path, unverified: true)
     #expect(undone.undone == 2 && undone.gone.isEmpty && undone.failures.isEmpty)
     #expect(t.listing() == ["dest", "j", "src", "src/a.jpg", "src/b.jpg"])
     #expect(FileManager.default.contents(atPath: s + "a.jpg") == Data("original".utf8))
     #expect(FileManager.default.contents(atPath: s + "b.jpg") == Data("moved".utf8))
+}
+
+// A different file now at the moved file's place is not ours, even after a partial undo rewrote the journal.
+@Test func undoLeavesAReplacement() throws {
+    let t = Temp()
+    let a = t.file("src/a.jpg", "photo"), b = t.file("src/b.jpg", "other")
+    let r = Runner(selection: [t.path + "/src"], request: Request(.move, to: t.path + "/dest"))
+    let outcome = try r.run(try r.plan())
+    t.file("src/b.jpg", "taken")
+    try FileManager.default.moveItem(atPath: t.path + "/dest/a.jpg", toPath: t.path + "/elsewhere")
+    t.file("dest/a.jpg", "photo")
+    let first = try undo(outcome.journal)
+    #expect(first.undone == 0 && Set(first.failures.map(\.source)) == [a, b])
+    try FileManager.default.removeItem(atPath: b)
+    let second = try undo(outcome.journal)
+    #expect(second.undone == 1 && second.failures.map(\.source) == [a])
+    #expect(!FileManager.default.fileExists(atPath: a))
+    #expect(FileManager.default.contents(atPath: t.path + "/dest/a.jpg") == Data("photo".utf8))
+}
+
+// A cross-volume move stopped before its final rename: a file at the final name is someone else's.
+@Test func undoInterruptedPublish() throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("src/.roundup-aaaaaa", "original"); t.file("dest/.roundup-bbbbbb", "orig"); t.file("dest/a.jpg", "theirs")
+    let path = journal(["move", s + "a.jpg", s + ".roundup-aaaaaa", s + ".roundup-aaaaaa", d + ".roundup-bbbbbb",
+                        d + ".roundup-bbbbbb", d + "a.jpg"], in: t.folder("j"))
+    #expect(try undo(path, unverified: true).failures.isEmpty)
+    #expect(t.listing() == ["dest", "dest/a.jpg", "j", "src", "src/a.jpg"])
+}
+
+// Published, but the hidden original is still there: it goes back, and a changed final file stays too.
+@Test func undoPublishedBesideItsHiddenOriginal() throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("src/.roundup-aaaaaa", "original"); t.file("dest/a.jpg", "edited")
+    let path = journal(["move", s + "a.jpg", s + ".roundup-aaaaaa", s + ".roundup-aaaaaa", d + ".roundup-bbbbbb",
+                        d + ".roundup-bbbbbb", d + "a.jpg"], in: t.folder("j"))
+    let undone = try undo(path, unverified: true)
+    #expect(undone.failures.map(\.source) == [s + "a.jpg"])
+    #expect(t.listing() == ["dest", "dest/a.jpg", "j", "j/20260101-000000-1.journal", "src", "src/a.jpg"])
+    #expect(fields(path) == ["move", s + "a.jpg", d + "a.jpg"])
+}
+
+// The same, but the final file is a replacement with the same bytes: only its identity tells.
+@Test func undoPublishedReplacementBesideItsHiddenOriginal() throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.file("src/.roundup-aaaaaa", "original"); t.file("dest/a.jpg", "original")
+    let path = journal(["move-id", s + "a.jpg", s + ".roundup-aaaaaa", "", s + ".roundup-aaaaaa", d + ".roundup-bbbbbb", "",
+                        d + ".roundup-bbbbbb", d + "a.jpg", "0 8 0 0 -"], in: t.folder("j"))
+    #expect(try undo(path).failures.map(\.source) == [s + "a.jpg"])
+    #expect(t.listing() == ["dest", "dest/a.jpg", "j", "j/20260101-000000-1.journal", "src", "src/a.jpg"])
+}
+
+// A user's file named like a staged copy is a final name: an edited copy of it is kept.
+@Test func undoKeepsAnEditedCopyNamedLikeAStagedOne() throws {
+    let t = Temp()
+    t.file("src/.roundup-abcdef", "photo"); t.file("dest/.roundup-abcdef", "edited")
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    let path = journal(["copy", s + ".roundup-abcdef", d + ".roundup-zzzzzz", d + ".roundup-zzzzzz", d + ".roundup-abcdef"],
+                       in: t.folder("j"))
+    #expect(try undo(path).failures.count == 1)
+    #expect(FileManager.default.contents(atPath: d + ".roundup-abcdef") == Data("edited".utf8))
+}
+
+// What an older version recorded can't be checked, so a file there stays until the user says to go ahead.
+@Test(arguments: [("move", "a.jpg"), ("copy", ".roundup-abcdef")]) func undoLeavesWhatAnOlderVersionRecorded(header: String, name: String) throws {
+    let t = Temp()
+    let s = t.path + "/src/", d = t.path + "/dest/"
+    t.folder("src"); t.file("dest/" + name, "somebody else's")
+    let path = journal([header, s + name, d + name], in: t.folder("j"))
+    #expect(undoNeedsConfirmation(path))
+    let held = try undo(path)
+    #expect(held.undone == 0 && held.failures.map(\.source) == [s + name])
+    #expect(fields(path) == [header, s + name, d + name])
+    #expect(FileManager.default.fileExists(atPath: d + name))
+    #expect(try undo(path, unverified: true).failures.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: d + name) && !FileManager.default.fileExists(atPath: path))
+}
+
+@Test func movedFileIdentityByVolume() {
+    let found = SourceIdentity(device: 2, file: 7, size: 5, mtimeSeconds: 100, mtimeNanoseconds: 0)
+    #expect(isMoved(found, recorded: "7 9 1 1 U", volume: "apfs", uuid: "U")) // edited in place
+    #expect(!isMoved(found, recorded: "8 5 100 0 U", volume: "apfs", uuid: "U"))
+    #expect(isMoved(found, recorded: "7 5 98 0 U", volume: "msdos", uuid: "U"))
+    #expect(!isMoved(found, recorded: "7 6 100 0 U", volume: "exfat", uuid: "U"))
+    #expect(isMoved(found, recorded: "8 5 100 0 U", volume: "smbfs", uuid: "U"))
+    #expect(!isMoved(found, recorded: "junk", volume: "apfs", uuid: "U"))
+    #expect(!isMoved(found, recorded: "7 5 100 0 V", volume: "apfs", uuid: "U")) // another drive at the same path
 }
 
 // 15: one --undo reverses both route folders; a second finds nothing left to undo
@@ -196,6 +286,23 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     let again = try roundup(["--undo"], home: home.path)
     #expect(again.status == 1 && again.err.hasPrefix("roundup: nothing to undo"))
     #expect(t.listing() == ["Movies", "Photos"] + before)
+}
+
+// The hint to go ahead anyway is only about the journal just undone, never the older one that is now the latest.
+@Test func commandUndoHintsOnlyAtTheJournalItLeft() throws {
+    let t = Temp(), home = Temp()
+    t.file("src/a.jpg")
+    _ = try roundup(["--to", t.path + "/dest", t.path + "/src"], home: home.path)
+    let journals = home.path + "/Library/Application Support/Roundup"
+    let older = journals + "/20200101-000000-1.journal"
+    FileManager.default.createFile(atPath: older, contents: Data("move\0\(t.path)/src/b.jpg\0\(t.path)/dest/b.jpg\0".utf8))
+    t.file("dest/b.jpg")
+
+    let newest = try roundup(["--undo"], home: home.path)
+    #expect(newest.status == 0 && newest.err.isEmpty, "\(newest.err)")
+    let held = try roundup(["--undo"], home: home.path)
+    #expect(held.status == 1 && held.err.contains("/20200101-000000-1.journal'"), "\(held.err)") // Foundation spells the temp folder without /private
+    #expect(FileManager.default.fileExists(atPath: older) && FileManager.default.fileExists(atPath: t.path + "/dest/b.jpg"))
 }
 
 @Test func commandUndoFailure() throws {
@@ -235,7 +342,7 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     t.file("dest/a.jpg"); t.file("dest/b.jpg")
     let path = journal(["move", s + "a.jpg", d + "a.jpg"], in: t.folder("j"))
     let held = open(path, O_RDONLY | O_EXLOCK)
-    let undoing = Task.detached { try undo(path) }
+    let undoing = Task.detached { try undo(path, unverified: true) }
     try await Task.sleep(for: .milliseconds(200))
     let rewritten = journal(["move", s + "b.jpg", d + "b.jpg"], in: t.folder("new"))
     #expect(rename(rewritten, path) == 0)
@@ -260,7 +367,7 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
 
     let pair = [t.path + "/src/b.jpg", "/Volumes/Roundup test, not connected/b.jpg"]
     let path = journal([operation == .move ? "move" : "copy"] + pair, in: t.folder("j"))
-    let unplugged = try undo(path)
+    let unplugged = try undo(path, unverified: true)
     #expect(unplugged.gone.isEmpty && unplugged.failures.count == 1)
     #expect(fields(path) == [operation == .move ? "move" : "copy"] + pair)
 }
@@ -273,7 +380,7 @@ func journal(_ fields: [String], in folder: String, ending: String = "") -> Stri
     }
     let t = Temp()
     let path = journal(["move", t.path + "/b.jpg", disk.path + "/b.jpg"], in: t.folder("j"))
-    let undone = try undo(path)
+    let undone = try undo(path, unverified: true)
     #expect(undone.gone.isEmpty && undone.failures.map(\.reason) == ["the moved file is missing; it was last at \(disk.path)/b.jpg"])
     #expect(FileManager.default.fileExists(atPath: path))
 }
