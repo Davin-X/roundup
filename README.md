@@ -11,7 +11,7 @@
 
 ---
 
-This repository contains the `roundup` command-line tool and `RoundupCore`, the Swift library used by the [Roundup macOS app](https://github.com/Davin-X/roundup-app). The CLI gathers files by type into one destination or routes file types to different folders.
+This repository contains the `roundup` command-line tool and `RoundupCore`, the Swift library used by the Roundup macOS app. The CLI gathers files by type into one destination or routes file types to different folders.
 
 - Preview the plan with `--dry-run`. Pass its code to `--plan` to require the same plan when you run the transfer.
 - Existing names are handled by adding a numeric suffix. See the [filesystem limitations](design/hardening.md#2-external-and-exfat-drives) for exFAT and FAT.
