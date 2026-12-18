@@ -1,11 +1,14 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: swift build
-      - run: swift test
+      # Serial: the lock tests block threads and time out on a 3-core runner when run in parallel.
+      - run: swift test --no-parallel --skip tenThousandFiles
       - name: Time 10,000 files, alone
         run: ROUNDUP_TIMING=1 swift test --skip-build --filter tenThousandFiles
