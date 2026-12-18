@@ -1,11 +1,14 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: swift build
-      - run: swift test
+      # The timing test runs alone below; alongside the others it starves the lock tests.
+      - run: swift test --skip tenThousandFiles
       - name: Time 10,000 files, alone
         run: ROUNDUP_TIMING=1 swift test --skip-build --filter tenThousandFiles
